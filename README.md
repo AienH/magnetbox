@@ -30,7 +30,6 @@ A self-hosted downloader for **magnet links, BT torrents and plain HTTP direct l
 - Reachable ports:
   - `8090` TCP — web UI / API
   - `51413` TCP **and** UDP — BitTorrent (peers + DHT need both; see step 5)
-- Method B additionally needs **Node.js 22+** on the host for the frontend build step (Method A builds the frontend inside Docker).
 
 ---
 
@@ -124,28 +123,29 @@ Peers and DHT need **both TCP and UDP on 51413**:
 
 Without this, downloads still work via trackers/HTTP, but peer connectivity is limited.
 
-### Method B — separated frontend / backend (nginx + API-only backend)
+### Method B — separated frontend / backend (one frontend image + one API image)
 
-Two containers: **nginx** serves the built UI as static files and proxies `/api`, `/webdav/` and `/stream/` to the **backend** container, which only runs the API and the download engine. Use this when you want nginx in front — TLS termination, a reverse proxy from elsewhere, or standard web-server caching.
+Two images, both built by Compose — no Node.js needed on the host:
+
+- **frontend image** (`Dockerfile.frontend`) — multi-stage: a `node` stage compiles the React UI, an `nginx` stage packages it into one image. nginx serves the UI as static files and proxies `/api`, `/webdav/` and `/stream/` to the backend. The backend address is **not baked into the image**: the nginx config is a template, rendered at container start from `BACKEND_HOST` / `BACKEND_PORT`, so the same image can front any backend — the one in this compose file, or one running elsewhere.
+- **backend image** (`Dockerfile`) — the Go binary (API + download engine), internal port `18090`.
 
 ```
-browser ──:8090──▶ nginx ──┬─ static files (Vite build output)
-                          └─ proxy /api /webdav /stream ──▶ magnetbox:18090 (API + BT)
+browser ──:8090──▶ frontend image (nginx + built UI)
+                    ├─ static files
+                    └─ proxy /api /webdav /stream ──▶ ${BACKEND_HOST}:${BACKEND_PORT}   (default magnetbox:18090)
 ```
 
 #### 1. Get the code & configure
 
-Identical to Method A steps 1–2: clone, `cd backend`, `cp .env.example .env`, set `MB_PASSWORD`.
-
-#### 2. Build the frontend (nginx will serve it)
-
 ```bash
-cd web && npm ci && npm run build && cd ..
+git clone https://github.com/AienH/magnetbox.git
+cd magnetbox/backend
+cp .env.example .env
+# edit .env: at least MB_PASSWORD=...
 ```
 
-Vite writes the build output to `internal/webui/dist`. The compose file mounts that directory straight into nginx as `/frontend` — nothing to copy or upload. (This step must run **before** the first `up`; see the compose file header.)
-
-#### 3. Build and start both containers
+#### 2. Build and start both images
 
 ```bash
 docker compose -f docker-compose.separated.yml up -d --build
@@ -153,19 +153,22 @@ docker compose -f docker-compose.separated.yml up -d --build
 
 This one command does everything, in order:
 
-1. **Backend image build** — the multi-stage Dockerfile compiles the Go binary; it also embeds a copy of the UI, which is simply unused in this mode (nginx serves the UI instead). Docker layer cache skips the frontend rebuild if it didn't change.
-2. **Start `magnetbox`** — internal port `18090` (not published to the host), volumes mounted, waits for `/api/ready`.
-3. **Start `nginx`** — host port `8090`, serving the UI and proxying `/api`, `/webdav/`, `/stream/` to the backend.
+1. **Frontend image build** — the `node` stage installs the React/Vite deps and compiles the UI; the `nginx` stage packs it into the final image.
+2. **Backend image build** — the multi-stage Dockerfile compiles the Go binary (the embedded UI copy is unused in this mode; Docker layer cache skips it when unchanged).
+3. **Start `magnetbox`** — internal port `18090` (not published to the host), volumes mounted, waits for `/api/ready`.
+4. **Start `frontend`** — host port `8090`; renders its nginx config with `BACKEND_HOST=magnetbox`, `BACKEND_PORT=18090` (from the compose file) and starts serving + proxying.
 
 The first build pulls base images and npm/Go modules, so expect a few minutes.
 
-#### 4. Open it
+#### 3. Open it
 
 Browse to `http://<your-host-ip>:8090` and log in — same credentials as Method A.
 
-#### 5. Open the BitTorrent port
+#### 4. Open the BitTorrent port
 
 Same as Method A step 5: forward host `51413` TCP+UDP, or set `MB_UPNP=true`. In this mode the backend container publishes the port directly.
+
+**Pointing the frontend at a different backend** — set `BACKEND_HOST` / `BACKEND_PORT` in the `frontend` service's environment (e.g. `192.168.1.50` / `18090` for a backend on another machine). The nginx config is re-rendered at every start, so changes apply on `docker compose up -d`.
 
 ---
 
@@ -345,7 +348,7 @@ Smoke coverage: HTTP multi-connection download with byte verification, BT file s
 - **Port already in use** — something else owns 8090/51413; change `MB_PORT` (web) or stop the other service.
 - **Downloads stall with 0 peers** — 51413 TCP+UDP not reachable from outside; do step 5 (or check from a device outside your LAN).
 - **Login fails right after start** — check `MB_USERNAME`/`MB_PASSWORD` in `.env`; the file is read at `up`, so re-run `docker compose up -d` after editing it.
-- **Method B: nginx serves a blank page / 404** — the frontend wasn't built before `up`; run `cd web && npm run build` (step 2) and restart nginx: `docker compose -f docker-compose.separated.yml restart nginx`.
+- **Method B: UI loads but API calls fail** — the frontend can't reach the backend; check `BACKEND_HOST` / `BACKEND_PORT` in the `frontend` service (must be reachable from the frontend container — the compose service name `magnetbox` works).
 - **HEVC/4K won't play** — the codec or browser can't direct-play; the app falls back to HLS automatically, or set `MB_ALLOW_TRANSCODE=true` for exotic codecs (CPU cost).
 - **First HLS play is slow** — one-time `ffprobe` probe + first segment (~0.2–1s); subsequent plays are instant.
 
