@@ -145,20 +145,34 @@ cp .env.example .env
 # edit .env: at least MB_PASSWORD=...
 ```
 
-#### 2. Build and start both images
+#### 2. Build the two images (each separately), then start
+
+Backend image — the Go binary (API + download engine):
 
 ```bash
-docker compose -f docker-compose.separated.yml up -d --build
+docker compose -f docker-compose.separated.yml build magnetbox
 ```
 
-This one command does everything, in order:
+Frontend image — nginx + the built UI:
 
-1. **Frontend image build** — the `node` stage installs the React/Vite deps and compiles the UI; the `nginx` stage packs it into the final image.
-2. **Backend image build** — the multi-stage Dockerfile compiles the Go binary (the embedded UI copy is unused in this mode; Docker layer cache skips it when unchanged).
-3. **Start `magnetbox`** — internal port `18090` (not published to the host), volumes mounted, waits for `/api/ready`.
-4. **Start `frontend`** — host port `8090`; renders its nginx config with `BACKEND_HOST=magnetbox`, `BACKEND_PORT=18090` (from the compose file) and starts serving + proxying.
+```bash
+docker compose -f docker-compose.separated.yml build frontend
+```
 
-The first build pulls base images and npm/Go modules, so expect a few minutes.
+Then start both:
+
+```bash
+docker compose -f docker-compose.separated.yml up -d
+```
+
+What each build produces:
+
+1. **`magnetbox` image** — the multi-stage Dockerfile compiles the Go binary (the embedded UI copy is unused in this mode; Docker layer cache skips it when unchanged).
+2. **`frontend` image** — the `node` stage installs the React/Vite deps and compiles the UI; the `nginx` stage packs it into the final image.
+
+`up -d` then starts `magnetbox` (internal port `18090`, not published to the host, volumes mounted) and `frontend` (host port `8090`; renders its nginx config with `BACKEND_HOST=magnetbox`, `BACKEND_PORT=18090` and starts serving + proxying).
+
+The first build pulls base images and npm/Go modules, so expect a few minutes; later builds only rebuild the changed image.
 
 #### 3. Open it
 

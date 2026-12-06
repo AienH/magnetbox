@@ -1,6 +1,9 @@
 # Separated frontend/backend deployment (README "Method B").
 #
-#   docker compose -f docker-compose.separated.yml up -d --build
+# Build each image separately, then start:
+#   docker compose -f docker-compose.separated.yml build magnetbox   # backend image
+#   docker compose -f docker-compose.separated.yml build frontend    # frontend image
+#   docker compose -f docker-compose.separated.yml up -d
 #
 # Both images are built by Compose — no Node.js needed on the host:
 #   frontend — Dockerfile.frontend: node stage builds the UI, nginx stage

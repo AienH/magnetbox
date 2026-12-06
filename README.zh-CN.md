@@ -145,20 +145,34 @@ cp .env.example .env
 # 编辑 .env：至少设置 MB_PASSWORD=...
 ```
 
-#### 2. 构建并启动两个镜像
+#### 2. 分别构建两个镜像，再启动
+
+后端镜像 —— Go 二进制（API + 下载引擎）：
 
 ```bash
-docker compose -f docker-compose.separated.yml up -d --build
+docker compose -f docker-compose.separated.yml build magnetbox
 ```
 
-这一条命令依次完成：
+前端镜像 —— nginx + 构建好的 UI：
 
-1. **前端镜像构建** —— `node` 阶段安装 React/Vite 依赖并编译 UI；`nginx` 阶段把它打包成最终镜像。
-2. **后端镜像构建** —— Dockerfile 多阶段编译 Go 二进制（内嵌的那份 UI 本模式不用；UI 没变时 Docker 层缓存会跳过）。
-3. **启动 `magnetbox`** —— 内部端口 `18090`（不发布到宿主），挂载数据卷，等待 `/api/ready`。
-4. **启动 `frontend`** —— 宿主端口 `8090`；用 compose 里的 `BACKEND_HOST=magnetbox`、`BACKEND_PORT=18090` 渲染 nginx 配置，开始提供 UI 并反代。
+```bash
+docker compose -f docker-compose.separated.yml build frontend
+```
 
-首次构建要拉取基础镜像和 npm/Go 依赖，耗时几分钟。
+然后启动两个容器：
+
+```bash
+docker compose -f docker-compose.separated.yml up -d
+```
+
+两个构建各自产出：
+
+1. **`magnetbox` 镜像** —— Dockerfile 多阶段编译 Go 二进制（内嵌的那份 UI 本模式不用；UI 没变时 Docker 层缓存会跳过）。
+2. **`frontend` 镜像** —— `node` 阶段安装 React/Vite 依赖并编译 UI；`nginx` 阶段把它打包成最终镜像。
+
+`up -d` 随后启动 `magnetbox`（内部端口 `18090`，不发布到宿主，挂载数据卷）和 `frontend`（宿主端口 `8090`；用 `BACKEND_HOST=magnetbox`、`BACKEND_PORT=18090` 渲染 nginx 配置，开始提供 UI 并反代）。
+
+首次构建要拉取基础镜像和 npm/Go 依赖，耗时几分钟；之后构建只重建有变化的那个镜像。
 
 #### 3. 打开
 
