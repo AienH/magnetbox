@@ -1,8 +1,15 @@
 services:
   magnetbox:
+    # Prebuilt arm64 image from GitHub Actions (see .github/workflows/build-
+    # images.yml). On this server: docker compose pull && docker compose up -d.
+    # To build locally instead: docker compose up -d --build (needs the named
+    # context below for the embedded UI copy).
+    image: ghcr.io/aienh/magnetbox-backend:latest
     build:
       context: .
       dockerfile: Dockerfile
+      additional_contexts:
+        frontend: ../frontend
       args:
         VERSION: 0.1.0
         # Go module proxy; set GOPROXY=https://goproxy.cn,direct behind the GFW
@@ -13,6 +20,9 @@ services:
     networks:
       - magnetbox-net
 
+    # UI port for single-container mode (the frontend stack fronts :8090
+    # instead when deployed separately). The API port is NOT published: the
+    # frontend stack reaches the backend by service name on magnetbox-net.
     # BitTorrent needs both TCP and UDP on the same port for peers/DHT.
     ports:
       - "${MB_PORT:-8090}:8090/tcp"

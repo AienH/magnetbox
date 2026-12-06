@@ -8,8 +8,11 @@
 # below - change it here if your backend runs elsewhere.
 services:
   frontend:
+    # Prebuilt arm64 image from GitHub Actions (see .github/workflows/build-
+    # images.yml). On this server: docker compose pull && docker compose up -d.
+    # To build locally instead: docker compose up -d --build.
+    image: ghcr.io/aienh/magnetbox-frontend:latest
     build: .
-    image: magnetbox-frontend
     container_name: magnetbox-frontend
     restart: unless-stopped
     ports:
