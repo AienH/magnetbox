@@ -1,0 +1,43 @@
+# Method B backend: API + download engine only (no UI).
+# Pulls the pre-built image from Docker Hub.
+# To build from source instead, change `image:` to `build: .`
+services:
+  magnetbox:
+    image: ienah/magnetbox:0.1.24
+    container_name: magnetbox-backend
+    restart: unless-stopped
+    environment:
+      MB_HOST: "0.0.0.0"
+      MB_PORT: "8090"
+      MB_USERNAME: "${MB_USERNAME:-admin}"
+      MB_PASSWORD: "${MB_PASSWORD}"
+      MB_DATA_DIR: "/data"
+      MB_DOWNLOAD_DIR: "/downloads"
+      MB_CACHE_DIR: "/cache"
+      MB_TORRENT_PORT: "${MB_TORRENT_PORT:-51413}"
+      MB_DHT: "${MB_DHT:-true}"
+      MB_UPNP: "${MB_UPNP:-true}"
+      MB_ALLOW_TRANSCODE: "${MB_ALLOW_TRANSCODE:-false}"
+      MB_TRACKERS: "${MB_TRACKERS:-}"
+      MB_SAMBA_HOST: "${MB_SAMBA_HOST:-}"
+      MB_SAMBA_USER: "${MB_SAMBA_USER:-}"
+      MB_SAMBA_PASS: "${MB_SAMBA_PASS:-}"
+      MB_SAMBA_SHARES: "${MB_SAMBA_SHARES:-}"
+      MB_TORRENT_SOCKS5: "${MB_TORRENT_SOCKS5:-}"
+      MB_TORRENT_SOCKS5_ONLY: "${MB_TORRENT_SOCKS5_ONLY:-false}"
+      MB_BT_LOG_LEVEL: "${MB_BT_LOG_LEVEL:-warn}"
+      MB_LOG_LEVEL: "${MB_LOG_LEVEL:-info}"
+      MB_LOG_FORMAT: "${MB_LOG_FORMAT:-json}"
+      MB_LOG_FILE: "/var/log/magnetbox/magnetbox.log"
+      TZ: "${TZ:-Asia/Shanghai}"
+    volumes:
+      - ./data:/data
+      - ./downloads:/downloads
+      - ./cache:/cache
+      - ./logs:/var/log/magnetbox
+    networks:
+      - magnetbox-net
+
+networks:
+  magnetbox-net:
+    name: magnetbox-net

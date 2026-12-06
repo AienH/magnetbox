@@ -1,0 +1,28 @@
+# Method A: single container. Pulls the pre-built image from Docker Hub.
+# To build from source instead, change `image:` to `build: .`
+services:
+  magnetbox:
+    image: ienah/magnetbox:0.1.24
+    container_name: magnetbox
+    restart: unless-stopped
+    ports:
+      - "${MB_PORT:-8090}:8090/tcp"
+      - "${MB_TORRENT_PORT:-51413}:51413/tcp"
+      - "${MB_TORRENT_PORT:-51413}:51413/udp"
+    env_file: backend/.env.example
+    environment:
+      MB_HOST: "0.0.0.0"
+      MB_PORT: "8090"
+      MB_DATA_DIR: "/data"
+      MB_DOWNLOAD_DIR: "/downloads"
+      MB_CACHE_DIR: "/cache"
+      MB_TORRENT_PORT: "${MB_TORRENT_PORT:-51413}"
+      MB_DHT: "${MB_DHT:-true}"
+      MB_UPNP: "${MB_UPNP:-true}"
+      MB_LOG_FILE: "/var/log/magnetbox/magnetbox.log"
+      TZ: "${TZ:-Asia/Shanghai}"
+    volumes:
+      - ./data:/data
+      - ./downloads:/downloads
+      - ./cache:/cache
+      - ./logs:/var/log/magnetbox

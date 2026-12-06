@@ -1,6 +1,6 @@
 # MagnetBox
 
-A self-hosted downloader for magnet links, BT torrents and plain HTTP direct links in a single queue, with instant streaming playback: start watching a file before it finishes downloading. One Go binary with the React UI embedded. Deploys as four independent Docker Swarm stacks: backend, frontend, xray proxy, and samba share.
+A self-hosted downloader for magnet links, BT torrents and plain HTTP direct links in a single queue, with instant streaming playback: start watching a file before it finishes downloading. One Go binary with the React UI embedded. Docker Compose deployment: single container or separated frontend/backend.
 
 [中文](README.zh-CN.md) · Version `0.1.24` · Go 1.27 · React 19 + Vite
 
@@ -36,42 +36,31 @@ An interactive system diagram is available at [docs/system.html](docs/system.htm
 
 ## Deployment
 
-MagnetBox deploys as four independent Docker Swarm stacks on a shared overlay network (`swarm_app`):
+Pre-built images are available on Docker Hub: `ienah/magnetbox`, `ienah/magnetbox-frontend`, `ienah/magnetbox-xray`. Two deployment methods:
 
-| Stack | Service | Image | Published ports | Role |
-|---|---|---|---|---|
-| `magnetbox` | `magnetbox_magnetbox` | `magnetbox:0.1.24` | `51413` TCP+UDP | Go backend: API, download engine, BT, HLS |
-| `magnetbox_frontend` | `magnetbox_frontend_frontend` | `magnetbox-frontend:latest` | `8090` TCP | nginx: serves UI, proxies `/api` `/webdav` `/stream` to backend |
-| `xray` | `xray_xray` | `magnetbox-xray:2` | none (internal) | Outbound SOCKS5/HTTP proxy (CN direct, foreign via VLESS) |
-| `samba` | `samba_samba` | `servercontainers/samba:latest` | `139` `445` | SMB share for media access and uploads |
-
-All four stacks join the `swarm_app` network. The frontend reaches the backend as `magnetbox:8090`; the backend reaches xray as `xray:1080` / `xray:8118`.
+| | Method A: single container | Method B: separated |
+|---|---|---|
+| Containers | 1 (app plus embedded UI) | 2 (nginx serves the UI, app is API-only) |
+| Choose it when | first run, shortest path | you want a reverse proxy or nginx features |
 
 ### Requirements
 
-- Docker Swarm initialized (`docker swarm init` if not already done).
-- A shared overlay network named `swarm_app`:
-  ```bash
-  docker network create --driver overlay swarm_app
-  ```
-- Node label for placement (all stacks pin to the same node):
-  ```bash
-  docker node update --label-add magnetbox=1 <node-id>
-  ```
-- Ports to open: `8090`/TCP (web UI); `51413`/TCP and UDP (BitTorrent peers and DHT).
+- Docker with the Compose plugin (`docker compose` v2). Nothing else to install: `ffmpeg`, `ffprobe` and the frontend are all built into the image.
+- Ports to open: `8090`/TCP (web UI and API); `51413`/TCP and UDP (BitTorrent peers and DHT, both are needed).
 
-### 1. Get the code
+### Method A: single container (recommended)
+
+**1. Get the code**
 
 ```bash
 git clone https://github.com/AienH/magnetbox.git
 cd magnetbox
 ```
 
-### 2. Configure
+**2. Configure**
 
 ```bash
-cd backend
-cp .env.example .env
+cp backend/.env.example .env
 ```
 
 Open `.env` and set at least your password:
@@ -85,167 +74,176 @@ Everything else has a default. The ones you are most likely to change:
 | Variable | Default | Description |
 |---|---|---|
 | `MB_USERNAME` | `admin` | login username |
-| `MB_PORT` | `8090` | backend internal port (not published to host) |
-| `MB_SAMBA_HOST` | empty | Samba server IP; enables `smb://` links |
-| `MB_SAMBA_USER` / `MB_SAMBA_PASS` | empty | Samba credentials |
-| `MB_SAMBA_SHARES` | empty | comma-separated share names, e.g. `media,backup` |
-| `MB_TORRENT_SOCKS5` | empty | set to `xray:1080` to route BT through the proxy |
-| `MB_TORRENT_SOCKS5_ONLY` | `false` | if `true`, BT only connects via proxy (no direct) |
-| `MB_ALLOW_TRANSCODE` | `false` | allow video re-encoding (CPU heavy) |
-| `MB_MAX_SERVE_RATE` | `0` | global serve rate cap (`0` = unlimited) |
-| `MB_TRACKERS` | built-in list | comma-separated tracker URLs |
-| `MB_BT_LOG_LEVEL` | `warn` | torrent engine log level |
-| `TZ` | `Asia/Shanghai` | container timezone |
+| `MB_PORT` | `8090` | host port for the web UI |
+| `HOST_DATA_DIR` | `./data` | where the database lives on the host |
+| `HOST_DOWNLOAD_DIR` | `./downloads` | where finished downloads land |
+| `HOST_CACHE_DIR` | `./cache` | HLS temp segments |
+| `MB_ALLOW_NO_AUTH` | `false` | skip login (trusted LAN only) |
 
-### 3. Build images
-
-The backend image is a prebuilt-binary image: compile the Go binary on your dev machine, copy it to `backend/bin/magnetbox`, then `docker build` on the server.
+**3. Start**
 
 ```bash
-# On your dev machine (cross-compile for linux/arm64):
-go build -trimpath -ldflags "-s -w -X magnetbox/internal/config.Version=0.1.24" \
-  -o bin/magnetbox ./cmd/magnetbox
-
-# Copy to server, then build:
-scp bin/magnetbox root@<server>:/data/swarm/app/magnetbox/backend/bin/magnetbox
-ssh root@<server> "cd /data/swarm/app/magnetbox/backend && docker build -t magnetbox:0.1.24 ."
+docker compose pull
+docker compose up -d
 ```
 
-The frontend and xray images are built similarly:
+Compose picks up `docker-compose.yml` in the current directory automatically. The pre-built image contains the compiled binary, embedded frontend, and `ffmpeg`/`ffprobe`.
 
-```bash
-cd frontend && docker build -t magnetbox-frontend:latest .
-cd backend/xray && docker build -t magnetbox-xray:2 .
-```
-
-### 4. Deploy
-
-Each stack has its own `swarm.docker-compose.yml` and `swarm.sh`:
-
-```bash
-# Backend (magnetbox stack)
-cd backend && sh swarm.sh start
-
-# Frontend (magnetbox_frontend stack)
-cd ../frontend && sh swarm.sh start
-
-# Xray proxy (xray stack)
-cd ../backend/xray && sh swarm.sh start
-
-# Samba share (samba stack — separate repo or compose)
-docker stack deploy -c samba-compose.yml samba
-```
-
-`swarm.sh` loads `.env` automatically and runs `docker stack deploy`. Verify:
-
-```bash
-docker service ls | grep -E 'magnetbox|xray|samba'
-```
-
-All services should show `1/1 Running`.
-
-### 5. Open it
+**4. Open it**
 
 Browse to `http://<your-host-ip>:8090` and log in with the credentials from `.env`.
 
-### 6. Open the BitTorrent port
+**5. Open the BitTorrent port**
 
 Peers and DHT need both TCP and UDP on `51413`:
 
 - Router or NAT in the path: forward host `51413` for both TCP and UDP;
-- or set `MB_UPNP=true` in `.env` and let the app map the port itself.
+- or set `MB_UPNP=true` in `.env` and let the app map the port itself (works on most home routers).
 
 Without this, downloads still work over trackers and HTTP, but peer connectivity is limited.
 
-### Xray proxy (optional)
+### Method B: separated frontend and backend
 
-The xray stack provides SOCKS5 (`xray:1080`) and HTTP (`xray:8118`) outbound proxies with geo-split routing: domestic (CN) destinations go direct, foreign destinations go through VLESS. The backend uses it when `MB_TORRENT_SOCKS5=xray:1080` is set.
+Choose this when you need TLS, a reverse proxy, or other nginx features in front. Two containers: nginx serves the UI, the Go binary is API-only.
 
-If xray is unavailable, the backend falls back to direct connections — xray is non-critical.
+**1. Start the backend**
+
+```bash
+cd backend
+cp .env.example .env   # set at least MB_USERNAME / MB_PASSWORD
+docker compose pull
+docker compose up -d
+```
+
+**2. Start the frontend**
+
+```bash
+cd ../frontend
+docker compose pull
+docker compose up -d
+```
+
+Both containers join the shared `magnetbox-net` network; the frontend reaches the backend by service name (`magnetbox:8090`).
+
+**3. Open the BitTorrent port**
+
+Same as Method A, step 5: forward `51413` for TCP and UDP, or set `MB_UPNP=true` in `backend/.env`.
+
+### Optional: build from source
+
+If you want to customize the code, build from source instead of using pre-built images:
+
+```bash
+# Method A (single container, builds frontend + backend from source)
+docker compose up -d --build
+
+# Method B (separated)
+cd backend && docker compose up -d --build
+cd ../frontend && docker compose up -d --build
+```
+
+The multi-stage build compiles the React UI (node stage), the Go binary (golang stage, embeds the frontend via `go:embed`), and packages a minimal alpine runtime image with `ffmpeg`/`ffprobe`.
+
+### Optional: Xray outbound proxy
+
+`backend/xray/` is an optional Xray proxy. Pull and run it when you need geo-split outbound routing (CN direct, foreign via VLESS):
+
+```bash
+cd backend/xray
+docker compose pull
+docker compose up -d
+```
+
+It runs a SOCKS5 inbound on `1080` and an HTTP inbound on `8118`. To route the download engine's connections through it, set this in `backend/.env`:
+
+```dotenv
+MB_TORRENT_SOCKS5=xray:1080
+```
+
+The xray container joins the `magnetbox-net` network, so the service name resolves from the app container. Restart the backend afterwards:
+
+```bash
+cd backend && docker compose up -d
+```
 
 ## Data directories
 
+Identical for both methods:
+
 | In container | On host (default) | Contents |
 |---|---|---|
-| `/data` | `backend/data` | SQLite database, session secret, torrent cache |
-| `/downloads` | `backend/data/downloads` | finished downloads |
-| `/cache` | `backend/cache` | HLS temp segments, auto-cleaned |
-| `/var/log/magnetbox` | `backend/logs` | application logs |
+| `/data` | `./data` | SQLite database, session secret, torrent cache |
+| `/downloads` | `./downloads` | finished downloads |
+| `/cache` | `./cache` | HLS temp segments, auto-cleaned, capped by `MB_CACHE_MAX_GB` |
 
-The samba stack shares `backend/data/downloads` (via `/data/swarm/app/samba/data/share/hua` on the host) so imports and uploads stay in sync with the download directory.
+Change the host side with `HOST_*_DIR` in `.env`, pointing them at NAS shares if you like. Everything lives in these host directories, so the containers can be destroyed and recreated freely.
 
 ## Everyday commands
 
-Each stack is managed independently:
+Method A, from the project root:
 
 | Command | What it does |
 |---|---|
-| `sh swarm.sh status` | check running status |
-| `sh swarm.sh restart` | restart the stack |
-| `sh swarm.sh stop` | stop, data stays |
-| `sh swarm.sh start` | start again |
+| `docker compose ps` | check running status |
+| `docker compose logs -f` | follow logs |
+| `docker compose restart` | restart the app |
+| `docker compose stop` | stop, data stays |
+| `docker compose down` | stop and remove the container, data stays |
+
+For Method B, run the same commands from `backend/` and `frontend/` respectively; enter the directory of the container you want to operate on.
 
 Upgrade to a new version:
 
 ```bash
-# On dev machine: compile new binary
-go build -trimpath -ldflags "-s -w -X magnetbox/internal/config.Version=0.1.25" \
-  -o bin/magnetbox ./cmd/magnetbox
-
-# Copy to server
-scp bin/magnetbox root@<server>:/data/swarm/app/magnetbox/backend/bin/magnetbox
-
-# On server: rebuild image and redeploy
-cd /data/swarm/app/magnetbox/backend
-docker build -t magnetbox:0.1.25 .
-sed -i 's/magnetbox:0.1.24/magnetbox:0.1.25/' swarm.docker-compose.yml
-sh swarm.sh restart
+git pull
+docker compose pull
+docker compose up -d
 ```
+
+Compose pulls the new image and recreates the container. Your `.env` and host directories are untouched.
 
 ## Configuration
 
-All settings are `MB_`-prefixed environment variables, validated at startup. The full list is in [`backend/.env.example`](backend/.env.example); the common ones:
+All settings are `MB_`-prefixed environment variables, validated at startup: a bad config fails immediately instead of crashing mid-download. The full list is in [`backend/.env.example`](backend/.env.example); the common ones:
 
 | Variable | Default | Description |
 |---|---|---|
-| `MB_PASSWORD` | none (required) | login password |
+| `MB_PASSWORD` | none (required) | login password; skippable when `MB_ALLOW_NO_AUTH=true` |
 | `MB_USERNAME` | `admin` | login username |
-| `MB_PORT` | `8090` | backend listen port (inside container) |
+| `MB_PORT` | `8090` | web UI / API port |
 | `MB_DOWNLOAD_DIR` | `/downloads` | download root (inside the container) |
 | `MB_DATA_DIR` | `/data` | SQLite database, keys, torrent cache |
 | `MB_CACHE_DIR` | `/cache` | HLS temp segments |
 | `MB_TORRENT_PORT` | `51413` | BT listen port (TCP and UDP) |
-| `MB_TRACKERS` | built-in public list | comma-separated |
-| `MB_DHT` / `MB_UPNP` | `true` / `false` | DHT and router auto port-mapping |
-| `MB_DISABLE_IPV6` | `true` | torrent client uses IPv4 only |
-| `MB_DOWNLOAD_LIMIT` / `MB_UPLOAD_LIMIT` | `0` (unlimited) | accepts `0`, `10MiB/s`, `500KB/s` |
-| `MB_SEED_RATIO` | `0` | stop seeding after reaching the ratio |
+| `MB_TRACKERS` | built-in public list | comma-separated; an explicitly empty value disables all trackers |
+| `MB_DHT` / `MB_UPNP` | `true` / `true` | DHT and router auto port-mapping |
+| `MB_DISABLE_IPV6` | `true` | torrent client uses IPv4 only. Most NAS boxes have an IPv6 default route that cannot egress; leaving it on makes DHT fail entirely |
+| `MB_DOWNLOAD_LIMIT` / `MB_UPLOAD_LIMIT` | `0` (unlimited) | accepts `0`, `10MiB/s`, `500KB/s`, `100Mbps` |
+| `MB_SEED_RATIO` | `0` | stop seeding after reaching the ratio; `0` means seed forever |
 | `MB_HTTP_CONNECTIONS` | `8` | HTTP direct-link range concurrency (1–64) |
-| `MB_ALLOW_TRANSCODE` | `false` | allow video re-encoding (CPU heavy) |
+| `MB_ALLOW_TRANSCODE` | `false` | allow video re-encoding (CPU heavy, off by default) |
 | `MB_STREAM_HEVC` | `true` | allow HEVC direct remux to the browser |
 | `MB_HLS_TIME` | `4` | HLS segment duration (seconds) |
 | `MB_READAHEAD` | `8388608` | playback read-ahead bytes |
 | `MB_CACHE_MAX_GB` | `20` | HLS cache cap (GB) |
-| `MB_TRASH_TTL_DAYS` | `7` | recycle-bin retention (1–3650) |
-| `MB_UPLOAD_MAX` | `4GiB` | per-file upload cap |
-| `MB_SAMBA_HOST` / `MB_SAMBA_USER` / `MB_SAMBA_PASS` | empty | Samba server and credentials |
-| `MB_SAMBA_SHARES` | empty | comma-separated share names |
-| `MB_SMB_SHARE_DIR` | empty | host path for the SMB share mount |
-| `MB_TORRENT_SOCKS5` | empty | SOCKS5 proxy address (e.g. `xray:1080`) |
-| `MB_TORRENT_SOCKS5_ONLY` | `false` | proxy-only mode for BT |
-| `MB_SECRET` | auto-generated | cookie signing key |
-| `MB_LOG_LEVEL` / `MB_LOG_FORMAT` | `info` / `json` | log level and format |
+| `MB_TRASH_TTL_DAYS` | `7` | recycle-bin retention (1–3650), expired items auto-purged |
+| `MB_UPLOAD_MAX` | `4GiB` | per-file upload cap (`500MiB` and similar are accepted) |
+| `MB_SAMBA_HOST` / `MB_SAMBA_USER` / `MB_SAMBA_PASS` | empty | Samba server and credentials; enables `smb://` links |
+| `MB_SAMBA_SHARES` | empty | comma-separated share names, e.g. `media,backup` |
+| `MB_SECRET` | auto-generated | cookie signing key; written to `MB_DATA_DIR/secret.key` when empty |
+| `MB_LOG_LEVEL` / `MB_LOG_FORMAT` | `info` / `json` | log level and format (`json`/`text`) |
+| `MB_LOG_FILE` | `/var/log/magnetbox/magnetbox.log` | optional: also write logs to this file (10 MiB rotation, 3 backups) |
 | `MB_BT_LOG_LEVEL` | `warn` | torrent engine's own log level |
-| `MB_EXIT_AFTER` | `0` | graceful timed shutdown (`0` disables) |
+| `MB_EXIT_AFTER` | `0` | graceful timed shutdown (tests and one-shot tasks; `0` disables) |
 
 ## Usage
 
-1. **Add a task**: "New task" on the home page. Paste a `magnet:` link, a `.torrent` direct link, a plain `http(s)` URL, or upload a local `.torrent` file.
-2. **Stream it**: press "Play" on a file; the browser picks direct or HLS from the probe result.
-3. **Throttle**: per-task up/down limits in the task row; global limits under "System".
-4. **Seed**: completed tasks keep seeding by default; set a ratio cap to stop automatically.
-5. **Manage the library**: folders, move, recycle bin; restore or purge; re-download from history.
-6. **Local playback**: copy `smb://` / `potplayer://` links or download a `.strm`; the player can also hit `/webdav/`.
+1. **Add a task**: "New task" on the home page. Paste a `magnet:` link, a `.torrent` direct link, a plain `http(s)` URL, or upload a local `.torrent` file. BT tasks allow per-file selection once metadata arrives.
+2. **Stream it**: press "Play" on a file; the browser picks direct or HLS from the probe result. The player panel shows whether transcoding is active and why.
+3. **Throttle**: per-task up/down limits in the task row; global limits, DHT/UPnP toggles and runtime info under "System".
+4. **Seed**: completed tasks keep seeding by default; set a ratio cap in the task details to stop automatically.
+5. **Manage the library**: folders, move, recycle bin; restore or purge; copy or re-download from history.
+6. **Local playback**: copy `smb://` / `potplayer://` links or download a `.strm`; the player can also hit `/webdav/` with the same credentials.
 7. **Upload**: drag local media onto the server, into an existing or new folder.
 8. **Phone**: open the site, open the menu, and tap "Add to home screen"; it runs as a fullscreen PWA.
 
@@ -260,7 +258,7 @@ All `/api/*` endpoints (except login and health probes) require the login cookie
 | `GET` | `/api/auth/me` | current user |
 | `GET` | `/api/ws` | WebSocket live progress |
 | `GET` `POST` | `/api/tasks` | list / create tasks |
-| `GET` `DELETE` | `/api/tasks/{id}?files=true` | task detail / delete |
+| `GET` `DELETE` | `/api/tasks/{id}?files=true` | task detail / delete (`files=true` removes files too) |
 | `POST` | `/api/tasks/{id}/pause` `/resume` | pause / resume |
 | `PUT` | `/api/tasks/{id}/files` `/ratio` | file selection / ratio cap |
 | `GET` | `/api/tasks/{id}/files/{idx}/media` `/raw` | media info / raw byte range stream |
@@ -269,13 +267,15 @@ All `/api/*` endpoints (except login and health probes) require the login cookie
 | `GET` | `/api/stream/{sid}/{name}` | HLS playlist / segments |
 | `GET` `PUT` | `/api/system/info` `/api/system/limits` | system info / global limits |
 | `GET` | `/api/library` | completed resources |
-| `GET` `DELETE` | `/api/trash` `/api/trash/entry?path=` `/api/trash/{id}` | recycle bin |
+| `GET` `DELETE` | `/api/trash` `/api/trash/entry?path=` `/api/trash/{id}` | recycle bin list / delete / purge |
 | `POST` | `/api/trash/{id}/restore` `/api/trash/empty` | restore / empty |
-| `GET` `DELETE` | `/api/history` `/api/history/{id}` | history list / delete |
+| `GET` `DELETE` | `/api/history` `/api/history/{id}` | history list / delete / clear |
 | `GET` `POST` | `/api/fs/folders` `/api/fs/mkdir` `/api/fs/move` | folder list / create / move |
-| `GET` | `/api/fs/links` `/api/fs/strm` `/api/samba/shares` `/api/samba/link` | playback links / Samba info |
+| `GET` | `/api/fs/links` `/api/fs/strm` `/api/samba/shares` `/api/samba/link` | playback links / `.strm` / Samba info |
 | `POST` | `/api/upload` | multipart file upload |
 | `GET` `PROPFIND` | `/webdav/` | read-only WebDAV (Basic auth) |
+
+`/internal/stream/{id}/{idx}/raw` is loopback-only for local `ffmpeg`/`ffprobe`, token-checked and rejecting non-loopback sources.
 
 ## Architecture
 
@@ -283,7 +283,7 @@ All `/api/*` endpoints (except login and health probes) require the login cookie
 cmd/magnetbox           startup, graceful shutdown
 internal/config         env config + validation
 internal/apperr         typed errors → HTTP status mapping
-internal/store          SQLite persistence (modernc.org/sqlite, pure Go)
+internal/store          SQLite persistence (modernc.org/sqlite, pure Go, no CGO)
   ├─ tasks              tasks / files / selection state
   └─ auth               sessions
 internal/engine         download engine
@@ -309,31 +309,31 @@ Playback chain: browser → `POST .../hls` → `ffprobe` probes the codec → wh
 ## Development
 
 - **Frontend**: edit under `web/src/`, run `cd web && npm run dev`; Vite proxies `/api` and WebSocket to a local backend on `:8090`. When done, run `npm run build` to regenerate the embedded assets and rebuild the Go binary.
-- **New download protocol**: implement the `streamable` abstraction in `internal/engine`, add a branch in `uri.go`, and wire the lifecycle in `manager.go`.
-- **Playback policy**: `internal/stream/decision.go` centralizes browser-compatibility checks.
-- **Storage**: `internal/store` is the only layer touching SQLite.
+- **New download protocol**: implement the `streamable` abstraction in `internal/engine` (Range-readable plus progress), add a branch in `uri.go`, and wire the lifecycle in `manager.go`.
+- **Playback policy**: `internal/stream/decision.go` centralizes browser-compatibility checks; add codec support by editing the map there.
+- **Storage**: `internal/store` is the only layer touching SQLite; swapping the database does not affect upper layers.
 
 Verification:
 
 ```bash
 go test ./...                      # unit tests
 bash .run/rebuild.sh               # build + vet + tests + smoke binary
-bash .run/smoke.sh                 # end-to-end smoke checks (needs local ffmpeg)
+bash .run/smoke.sh                 # 31 end-to-end smoke checks (needs local ffmpeg)
 ```
+
+Smoke coverage: HTTP multi-connection download with byte verification, BT file selection and pause/resume, throttling, WebSocket, Range direct serve, end-to-end HLS, auth / path traversal / security headers, graceful shutdown.
 
 ## Troubleshooting
 
-- **Port already in use**: something else owns `8090` or `51413`; change the port or stop the other service.
-- **Downloads stall with 0 peers**: `51413` TCP and UDP are not reachable from outside; forward the port or enable `MB_UPNP=true`.
-- **Login fails right after start**: check `MB_USERNAME` / `MB_PASSWORD` in `.env`; re-run `sh swarm.sh restart` after editing.
-- **UI loads but API calls fail**: the frontend cannot reach the backend. Check `MAGNETBOX_API` in the frontend stack; the address must be `magnetbox:8090` on the `swarm_app` network.
-- **Samba not configured**: set `MB_SAMBA_HOST`, `MB_SAMBA_USER`, `MB_SAMBA_PASS`, `MB_SAMBA_SHARES` in `.env` and restart the backend stack.
-- **Foreign downloads fail**: check that the xray stack is running (`sh swarm.sh status` from `backend/xray/`); the backend falls back to direct if xray is unreachable.
-- **HEVC/4K will not play**: the codec or browser cannot direct-play; the app falls back to HLS automatically, or set `MB_ALLOW_TRANSCODE=true`.
+- **Port already in use**: something else owns `8090` or `51413`; change `MB_PORT` (web) or stop the other service.
+- **Downloads stall with 0 peers**: `51413` TCP and UDP are not reachable from outside; follow step 5 and check from a device outside your LAN.
+- **Login fails right after start**: check `MB_USERNAME` / `MB_PASSWORD` in `.env`; the file is read at `up`, so re-run `docker compose up -d` after editing it.
+- **Method B: UI loads but API calls fail**: the frontend cannot reach the backend. Check `MAGNETBOX_API` in the `frontend` service; the address must be reachable from the container, and the compose service name `magnetbox` works.
+- **HEVC/4K will not play**: the codec or browser cannot direct-play; the app falls back to HLS automatically, or set `MB_ALLOW_TRANSCODE=true` for exotic codecs at the cost of CPU.
 - **First HLS play is slow**: a one-time `ffprobe` probe plus the first segment (about 0.2 to 1 second); later plays are instant.
 
 ## Known limitations
 
-- Video re-encoding is off by default; exotic codecs need `MB_ALLOW_TRANSCODE=true` and will burn CPU.
+- Video re-encoding is off by default; exotic codecs (VP8/WMV/RMVB video tracks) need `MB_ALLOW_TRANSCODE=true` and will burn CPU.
 - HLS is real-time remuxing; first play has about 0.2 to 1 second of probe and segment latency.
 - Single-instance design: the database and task state live locally; multi-node sharing is not supported yet.

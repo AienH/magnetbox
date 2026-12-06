@@ -1,0 +1,13 @@
+# Optional Xray proxy: geo-split outbound (CN direct, foreign via VLESS).
+# Pulls the pre-built image from Docker Hub.
+services:
+  xray:
+    image: ienah/magnetbox-xray:2
+    container_name: magnetbox-xray
+    restart: unless-stopped
+    networks:
+      - magnetbox-net
+
+networks:
+  magnetbox-net:
+    name: magnetbox-net
