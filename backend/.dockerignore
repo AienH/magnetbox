@@ -1,0 +1,17 @@
+.git
+.workbuddy
+.run
+.run-seed
+bin
+web/node_modules
+web/dist
+internal/webui/dist
+*.db
+*.db-shm
+*.db-wal
+secret.key
+*.log
+*.torrent
+.env
+.env.*
+README.md

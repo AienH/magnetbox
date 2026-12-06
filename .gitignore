@@ -1,0 +1,6 @@
+# legacy frontend iteration (current frontend lives in backend/web)
+frontend/
+
+# OS / editor
+.DS_Store
+Thumbs.db

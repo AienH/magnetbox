@@ -1,0 +1,68 @@
+services:
+  magnetbox:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VERSION: 0.1.0
+    image: magnetbox:0.1.0
+    container_name: magnetbox
+    restart: unless-stopped
+
+    # BitTorrent needs both TCP and UDP on the same port for peers/DHT.
+    ports:
+      - "${MB_PORT:-8090}:8090/tcp"
+      - "${MB_TORRENT_PORT:-51413}:51413/tcp"
+      - "${MB_TORRENT_PORT:-51413}:51413/udp"
+
+    # Host paths are configurable via .env; defaults keep state next to this file.
+    volumes:
+      - "${HOST_DATA_DIR:-./data}:/data"
+      - "${HOST_DOWNLOAD_DIR:-./downloads}:/downloads"
+      - "${HOST_CACHE_DIR:-./cache}:/cache"
+      - "${HOST_LOG_DIR:-./logs}:/var/log/magnetbox"
+
+    environment:
+      MB_HOST: 0.0.0.0
+      MB_PORT: 8090
+      MB_USERNAME: ${MB_USERNAME:-admin}
+      MB_PASSWORD: ${MB_PASSWORD:?MB_PASSWORD must be set in .env}
+      MB_SECRET: ${MB_SECRET:-}
+      MB_ALLOW_NO_AUTH: ${MB_ALLOW_NO_AUTH:-false}
+      MB_DATA_DIR: /data
+      MB_DOWNLOAD_DIR: /downloads
+      MB_CACHE_DIR: /cache
+      MB_TORRENT_PORT: 51413
+      MB_DHT: ${MB_DHT:-true}
+      MB_UPNP: ${MB_UPNP:-false}
+      # MB_TRACKERS is intentionally not injected here: config.go treats an
+      # explicitly empty value as "disable all trackers". Add it to this block
+      # only when you want a custom list (or an empty value to disable them).
+      MB_DOWNLOAD_LIMIT: ${MB_DOWNLOAD_LIMIT:-0}
+      MB_UPLOAD_LIMIT: ${MB_UPLOAD_LIMIT:-0}
+      MB_SEED_RATIO: ${MB_SEED_RATIO:-0}
+      MB_HTTP_CONNECTIONS: ${MB_HTTP_CONNECTIONS:-8}
+      MB_ALLOW_TRANSCODE: ${MB_ALLOW_TRANSCODE:-false}
+      MB_STREAM_HEVC: ${MB_STREAM_HEVC:-true}
+      MB_HLS_TIME: ${MB_HLS_TIME:-4}
+      MB_READAHEAD: ${MB_READAHEAD:-8388608}
+      MB_CACHE_MAX_GB: ${MB_CACHE_MAX_GB:-20}
+      MB_TRASH_TTL_DAYS: ${MB_TRASH_TTL_DAYS:-7}
+      MB_UPLOAD_MAX: ${MB_UPLOAD_MAX:-4GiB}
+      MB_SAMBA_HOST: ${MB_SAMBA_HOST:-}
+      MB_SAMBA_USER: ${MB_SAMBA_USER:-}
+      MB_SAMBA_PASS: ${MB_SAMBA_PASS:-}
+      MB_SAMBA_SHARES: ${MB_SAMBA_SHARES:-}
+      MB_MAX_SERVE_RATE: ${MB_MAX_SERVE_RATE:-100MiB/s}
+      MB_LOG_LEVEL: ${MB_LOG_LEVEL:-info}
+      MB_LOG_FORMAT: ${MB_LOG_FORMAT:-json}
+      MB_LOG_FILE: ${MB_LOG_FILE:-/var/log/magnetbox/magnetbox.log}
+      MB_BT_LOG_LEVEL: ${MB_BT_LOG_LEVEL:-warn}
+      TZ: ${TZ:-Asia/Shanghai}
+
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/api/ready"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
