@@ -36,7 +36,7 @@ An interactive system diagram is available at [docs/system.html](docs/system.htm
 
 ## Deployment
 
-Pre-built images are available on Docker Hub: `ienah/magnetbox`, `ienah/magnetbox-frontend`, `ienah/magnetbox-xray`. Two deployment methods:
+Pre-built images are available on Docker Hub: `ienah/magnetbox`, `ienah/magnetbox-frontend`. Two deployment methods:
 
 | | Method A: single container | Method B: separated |
 |---|---|---|
@@ -144,13 +144,14 @@ cd ../frontend && docker compose up -d --build
 
 The multi-stage build compiles the React UI (node stage), the Go binary (golang stage, embeds the frontend via `go:embed`), and packages a minimal alpine runtime image with `ffmpeg`/`ffprobe`.
 
-### Optional: Xray outbound proxy
+### Xray outbound proxy (required for foreign downloads)
 
-`backend/xray/` is an optional Xray proxy. Pull and run it when you need geo-split outbound routing (CN direct, foreign via VLESS):
+`backend/xray/` provides geo-split outbound routing: domestic (CN) destinations go direct, foreign destinations go through VLESS. The backend uses it when `MB_TORRENT_SOCKS5` or `HTTP_PROXY` is set to `xray`.
+
+**Without xray running, downloads to foreign hosts will fail.** Start it before the backend:
 
 ```bash
 cd backend/xray
-docker compose pull
 docker compose up -d
 ```
 
@@ -158,6 +159,8 @@ It runs a SOCKS5 inbound on `1080` and an HTTP inbound on `8118`. To route the d
 
 ```dotenv
 MB_TORRENT_SOCKS5=xray:1080
+HTTP_PROXY=http://xray:8118
+HTTPS_PROXY=http://xray:8118
 ```
 
 The xray container joins the `magnetbox-net` network, so the service name resolves from the app container. Restart the backend afterwards:
@@ -165,6 +168,8 @@ The xray container joins the `magnetbox-net` network, so the service name resolv
 ```bash
 cd backend && docker compose up -d
 ```
+
+Mount your own `config.json` (contains your VLESS credentials); do not bake credentials into the image.
 
 ## Data directories
 
@@ -329,6 +334,7 @@ Smoke coverage: HTTP multi-connection download with byte verification, BT file s
 - **Downloads stall with 0 peers**: `51413` TCP and UDP are not reachable from outside; follow step 5 and check from a device outside your LAN.
 - **Login fails right after start**: check `MB_USERNAME` / `MB_PASSWORD` in `.env`; the file is read at `up`, so re-run `docker compose up -d` after editing it.
 - **Method B: UI loads but API calls fail**: the frontend cannot reach the backend. Check `MAGNETBOX_API` in the `frontend` service; the address must be reachable from the container, and the compose service name `magnetbox` works.
+- **Foreign downloads fail**: xray is not running. Start it: `cd backend/xray && docker compose up -d`. The backend routes foreign traffic through xray when `MB_TORRENT_SOCKS5` or `HTTP_PROXY` is set.
 - **HEVC/4K will not play**: the codec or browser cannot direct-play; the app falls back to HLS automatically, or set `MB_ALLOW_TRANSCODE=true` for exotic codecs at the cost of CPU.
 - **First HLS play is slow**: a one-time `ffprobe` probe plus the first segment (about 0.2 to 1 second); later plays are instant.
 

@@ -36,7 +36,7 @@
 
 ## 部署
 
-预构建镜像已在 Docker Hub 发布：`ienah/magnetbox`、`ienah/magnetbox-frontend`、`ienah/magnetbox-xray`。两种部署方式：
+预构建镜像已在 Docker Hub 发布：`ienah/magnetbox`、`ienah/magnetbox-frontend`。两种部署方式：
 
 | | 方案 A：单容器 | 方案 B：前后端分离 |
 |---|---|---|
@@ -144,13 +144,14 @@ cd ../frontend && docker compose up -d --build
 
 多阶段构建依次完成：React UI 编译（node 阶段）、Go 二进制编译（golang 阶段，经 `go:embed` 嵌入前端）、alpine 运行时镜像打包（含 `ffmpeg`/`ffprobe`）。
 
-### 可选：Xray 出口代理
+### Xray 出口代理（国外资源必需）
 
-`backend/xray/` 是可选的 Xray 代理，需要 geo 分流出口（国内直连，国外走 VLESS）时拉取并运行：
+`backend/xray/` 提供 geo 分流出口：国内（CN）目标直连，国外目标走 VLESS。后端在 `MB_TORRENT_SOCKS5` 或 `HTTP_PROXY` 设为 `xray` 时使用。
+
+**xray 没运行，国外资源下载会失败。** 先在后台端启动：
 
 ```bash
 cd backend/xray
-docker compose pull
 docker compose up -d
 ```
 
@@ -158,6 +159,8 @@ docker compose up -d
 
 ```dotenv
 MB_TORRENT_SOCKS5=xray:1080
+HTTP_PROXY=http://xray:8118
+HTTPS_PROXY=http://xray:8118
 ```
 
 xray 容器接入 `magnetbox-net` 网络，服务名可从应用容器解析。之后重启后端：
@@ -165,6 +168,8 @@ xray 容器接入 `magnetbox-net` 网络，服务名可从应用容器解析。�
 ```bash
 cd backend && docker compose up -d
 ```
+
+挂载自己的 `config.json`（含 VLESS 凭据）；不要把凭据打进镜像。
 
 ## 数据目录
 
@@ -329,6 +334,7 @@ bash .run/smoke.sh                 # 31 项端到端冒烟（需本机 ffmpeg）
 - **下载卡在 0 对端**：`51413` TCP+UDP 从外部不可达；按部署第 5 步在局域网外的设备上验证。
 - **启动后登录失败**：检查 `.env` 的 `MB_USERNAME` / `MB_PASSWORD`；文件在 `up` 时读取，改完要重跑 `docker compose up -d`。
 - **方案 B：页面能打开但接口报错**：前端连不上后端；检查 `frontend` 服务里的 `MAGNETBOX_API`，须从容器内可达，用 compose 服务名 `magnetbox:8090` 即可。
+- **国外资源下载失败**：xray 没运行。启动：`cd backend/xray && docker compose up -d`。后端在 `MB_TORRENT_SOCKS5` 或 `HTTP_PROXY` 设为 xray 时把国外流量走代理。
 - **HEVC/4K 播不了**：编码或浏览器无法直出；应用自动回退 HLS，或设 `MB_ALLOW_TRANSCODE=true` 播冷门编码（CPU 开销）。
 - **首次 HLS 播放慢**：一次性 `ffprobe` 探测加首个分片（约 0.2 到 1 秒），之后的播放即时。
 

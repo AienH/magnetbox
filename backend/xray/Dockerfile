@@ -1,7 +1,8 @@
-FROM scratch
-COPY --from=node:22-alpine /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+# Xray proxy image: no credentials baked in.
+# Mount your config.json as a volume: ./config.json:/etc/xray/config.json:ro
+FROM alpine:latest
+RUN apk add --no-cache ca-certificates tzdata
 COPY xray /usr/local/bin/xray
-COPY config.json /etc/xray/config.json
 COPY geoip.dat /etc/xray/geoip.dat
 COPY geosite.dat /etc/xray/geosite.dat
 ENV XRAY_LOCATION_ASSET=/etc/xray

@@ -1,10 +1,15 @@
 # Optional Xray proxy: geo-split outbound (CN direct, foreign via VLESS).
-# Pulls the pre-built image from Docker Hub.
+# CRITICAL when MB_TORRENT_SOCKS5 or HTTP_PROXY is set to xray — downloads
+# will fail without it. Mount your own config.json (contains your VLESS
+# credentials); do not bake credentials into the image.
 services:
   xray:
-    image: ienah/magnetbox-xray:2
+    build: .
+    image: magnetbox-xray:local
     container_name: magnetbox-xray
     restart: unless-stopped
+    volumes:
+      - ./config.json:/etc/xray/config.json:ro
     networks:
       - magnetbox-net
 
