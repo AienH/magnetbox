@@ -1,0 +1,73 @@
+# Swarm stack for the separated frontend/backend deployment.
+# Usage: ./deploy.sh start   (deploy.sh pipes this through swarm_filter.py)
+# Update the image tags per release before deploying.
+services:
+  magnetbox:
+    image: magnetbox:0.1.23
+    hostname: magnetbox
+    environment:
+      MB_USERNAME: "${MB_USERNAME}"
+      MB_PASSWORD: "${MB_PASSWORD}"
+      MB_HOST: "${MB_HOST}"
+      MB_PORT: "${MB_PORT}"
+      MB_DATA_DIR: "${MB_DATA_DIR}"
+      MB_DOWNLOAD_DIR: "${MB_DOWNLOAD_DIR}"
+      MB_ALLOW_TRANSCODE: "${MB_ALLOW_TRANSCODE}"
+      MB_SAMBA_HOST: "${MB_SAMBA_HOST}"
+      MB_SAMBA_USER: "${MB_SAMBA_USER}"
+      MB_SAMBA_PASS: "${MB_SAMBA_PASS}"
+      MB_SMB_SHARE_DIR: "${MB_SMB_SHARE_DIR}"
+      MB_MAX_SERVE_RATE: "${MB_MAX_SERVE_RATE}"
+      MB_TORRENT_SOCKS5: "${MB_TORRENT_SOCKS5}"
+      MB_TORRENT_SOCKS5_ONLY: "${MB_TORRENT_SOCKS5_ONLY}"
+      MB_BT_LOG_LEVEL: "${MB_BT_LOG_LEVEL}"
+      MB_TRACKERS: "${MB_TRACKERS}"
+      HTTP_PROXY: "${HTTP_PROXY}"
+      HTTPS_PROXY: "${HTTPS_PROXY}"
+      NO_PROXY: "${NO_PROXY}"
+      TZ: "${TZ}"
+    ports:
+      - target: 51413
+        published: 51413
+        protocol: tcp
+        mode: ingress
+      - target: 51413
+        published: 51413
+        protocol: udp
+        mode: ingress
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./data:/data
+      - ./data/downloads:/downloads
+      - /data/swarm/app/samba/data/share/hua:/smb-share/hua:ro
+    deploy:
+      replicas: 1
+    networks:
+      - magnetbox-net
+
+  xray:
+    image: magnetbox-xray:2
+    hostname: xray
+    volumes:
+      - ./xray:/etc/xray:ro
+    deploy:
+      replicas: 1
+    networks:
+      - magnetbox-net
+
+  nginx:
+    image: nginx:alpine
+    hostname: magnetbox-nginx
+    ports:
+      - "8090:8090"
+    volumes:
+      - /data/swarm/app/magnetbox/frontend:/frontend:ro
+      - /data/swarm/app/magnetbox/frontend/config/nginx.conf:/etc/nginx/nginx.conf:ro
+      - /data/swarm/app/samba/data/share:/smb-share:ro
+    networks:
+      - magnetbox-net
+
+networks:
+  magnetbox-net:
+    driver: overlay
+    attachable: true

@@ -1,8 +1,10 @@
-# MagnetBox
+# MagnetBox（中文文档）
 
-一个自托管的下载器：磁力链接 / BT 种子 / 普通 HTTP 直链统一下载，视频**边下边看**，无需等文件下载完成。单个 Go 二进制内嵌全部前端，宿主机只需装 `ffmpeg`。面向 NAS / Docker / 家庭局域网设计，代码分层清晰，便于二次改造。
+> 这是中文文档，英文默认版见 [README.md](README.md)。
 
-> 当前版本：`0.1.0` · Go 1.27 · React 19 + Vite · 后端单元测试与 31 项端到端冒烟全部通过。
+一个自托管的下载器：**磁力链接 / BT 种子 / 普通 HTTP 直链**统一下载，视频**边下边看**——文件没下完就能播放。提供「单二进制内嵌前端」与「前后端分离（nginx + 纯 API 后端）」两种部署形态，适合 NAS / Docker / 家庭局域网，代码分层清晰，便于二次改造。
+
+> 当前版本：`0.1.x` · Go 1.27 · React 19 + Vite · 后端单元测试与 31 项端到端冒烟全部通过。
 
 ---
 
@@ -24,19 +26,17 @@
 - **文件上传**：支持 multipart 流式上传本地影视资源（默认单文件上限 4 GiB，`MB_UPLOAD_MAX` 可配置）到指定目录。
 - **本地播放器**：可为任意资源生成 `smb://` 直链、`potplayer://` 协议链接、WebDAV 地址及 `.strm` 文件；内置只读 WebDAV 服务（Basic 鉴权，`/webdav/`）供 PotPlayer / VLC 直接播放。
 - **PWA**：可安装到手机桌面，manifest + Service Worker + 图标齐备。
-- **单文件部署**：前端编译后嵌入二进制，无外部静态文件依赖。
+- **两种部署形态**：单二进制内嵌，或前后端分离（nginx 发前端 + 反代 API）。详见下文。
 
 ---
 
 ## 快速开始
 
-### 方式 A：Docker Compose（推荐，适合 NAS）
+### 方式 A：单二进制内嵌前端（首次部署推荐）
 
 ```bash
 cp .env.example .env
 # 必填：把 .env 里的 MB_PASSWORD 改成你自己的密码
-vim .env
-
 docker compose up -d --build
 ```
 
@@ -46,7 +46,45 @@ docker compose up -d --build
 - BT 需要 `51413` 的 **TCP + UDP** 两个端口都放行（DHT/peer 用 UDP）。如果 NAS 在路由器后，建议开启 `MB_UPNP=true` 或手动做端口转发。
 - 想完全跳过登录（仅限可信内网），把 `.env` 里 `MB_ALLOW_NO_AUTH=true`。
 
-### 方式 B：本地二进制
+### 方式 B：前后端分离（nginx + 纯 API 后端）
+
+适合需要 nginx 前置（TLS、反代、静态前端）的场景——生产环境 Swarm 节点上跑的就是这个形态：
+
+```
+┌─ nginx（对外 8090）──────────────┐
+│  前端静态文件  /frontend          │
+│  /api /webdav /stream → 反代     │
+└──────────────┬───────────────────┘
+               ▼
+┌─ magnetbox（仅 API，内部 18090）─┐
+│  下载引擎 · SQLite · HLS         │
+└──────────────────────────────────┘
+```
+
+1. **构建后端二进制**（目标平台）：
+   ```bash
+   # 前端同样嵌入二进制：
+   cd web && npm ci && npm run build && cd ..
+   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \
+     -ldflags "-s -w -X magnetbox/internal/config.Version=0.1.23" \
+     -o magnetbox-linux-arm64 ./cmd/magnetbox
+   ```
+2. **打成精简镜像**（`Dockerfile.min` —— 独立构建，从不 `FROM` 上一版镜像，每版镜像可独立删除）：
+   ```bash
+   docker build -f Dockerfile.min -t magnetbox:0.1.23 .
+   ```
+3. **前端静态托管** —— 用 Vite 构建前端，把 `dist/`（`index.html`、`assets/`、图标）放到 nginx 挂载为 `/frontend` 的目录，连同 `frontend/config/nginx.conf` 一起。
+4. **部署栈**：
+   ```bash
+   ./deploy.sh start     # docker stack deploy（swarm）
+   ./deploy.sh status
+   ./deploy.sh restart
+   ```
+   `swarm.docker-compose.yml` 在 overlay 网络定义了三个服务：`magnetbox`（API + BT）、`nginx`（UI + 反代），以及可选的 `xray` SOCKS 代理（供下载引擎走代理，`MB_TORRENT_SOCKS5`）。`deploy.sh` 会把 compose 文件经 `swarm_filter.py` 过滤掉 Swarm 不接受的键。
+
+> 只有 Swarm 部署需要 `deploy.sh`；普通 `docker compose` 用户用方式 A 即可。
+
+### 方式 C：本地二进制（开发）
 
 前置条件：Go 1.27+、Node 22+、系统已装 `ffmpeg` / `ffprobe`。
 
@@ -61,15 +99,13 @@ go build -ldflags "-X magnetbox/internal/config.Version=0.1.0" -o magnetbox ./cm
 MB_PASSWORD='你的密码' ./magnetbox
 ```
 
-默认监听 `0.0.0.0:8090`，访问 `http://localhost:8090`。
-
-> Windows 开发：仓库内 `.run/rebuild.sh` 是现成的构建脚本（含工具链路径与国内 Go 代理）；`bin/magnetbox.exe` 为已构建的冒烟二进制。
+默认监听 `0.0.0.0:8090`。
 
 ---
 
 ## 配置
 
-所有配置通过 `MB_` 前缀的环境变量传入，启动时校验，配置错误会立即失败而不是下载到一半才崩。完整清单见 [`.env.example`](.env.example)。常用项：
+所有配置通过 `MB_` 前缀的环境变量传入，启动时校验，配置错误会立即失败而不是下载到一半才崩。完整清单见 [`.env.example`](.env.example)，常用项：
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -96,8 +132,9 @@ MB_PASSWORD='你的密码' ./magnetbox
 | `MB_SAMBA_HOST` / `MB_SAMBA_USER` / `MB_SAMBA_PASS` | 空 | Samba 服务器地址与凭据；配置后「本地播放」会生成 `smb://` 直链 |
 | `MB_SAMBA_SHARES` | 空 | 逗号分隔的共享名，例如 `media,backup` |
 | `MB_SECRET` | 自动生成 | Cookie 签名密钥；留空则写入 `MB_DATA_DIR/secret.key` |
+| `MB_TORRENT_SOCKS5` | 空 | 下载引擎走 SOCKS 代理（例如自带的 xray 服务） |
 | `MB_LOG_LEVEL` / `MB_LOG_FORMAT` | `info` / `json` | 日志级别与格式（`json`/`text`） |
-| `MB_LOG_FILE` | 空 | 可选：同时把日志写入该文件（10 MiB 轮转，保留 3 份）；Swarm 编排中挂到 `./data/logs` |
+| `MB_LOG_FILE` | 空 | 可选：同时把日志写入该文件（10 MiB 轮转，保留 3 份） |
 | `MB_BT_LOG_LEVEL` | `warn` | BT 引擎自身日志级别 |
 | `MB_EXIT_AFTER` | `0` | 定时优雅退出（测试/一次性任务用，`0` 禁用） |
 
@@ -177,6 +214,16 @@ tools/genicons         生成 PWA 图标
 
 **播放链路**：浏览器 → `POST .../hls` → 服务用 `ffprobe` 探测编码 → 需要时启动 `ffmpeg` 从 `File.NewReader()`（边下边读）转封装为 fMP4/HLS → 浏览器 `hls.js` 拉流。`direct` 模式则完全由浏览器的 `<video>` 通过 Range 请求读取未完成文件。
 
+**部署文件**（方式 B）：
+
+```
+Dockerfile.min                 预编译二进制的精简运行时镜像
+swarm.docker-compose.yml       Swarm 栈：magnetbox + nginx + xray
+swarm_filter.py                过滤 Swarm 不接受的 compose 键
+deploy.sh                      栈启动/停止/重启脚本
+frontend/config/nginx.conf      nginx 站点配置（静态 UI + API 反代）
+```
+
 ---
 
 ## 二次开发
@@ -186,9 +233,7 @@ tools/genicons         生成 PWA 图标
 - **改播放策略**：`internal/stream/decision.go` 集中了浏览器兼容性判断；新增编码支持改这里的 map 即可。
 - **改存储**：`internal/store` 是唯一与 SQLite 交互的层，替换数据库不影响上层。
 
----
-
-## 开发验证
+### 开发验证
 
 ```bash
 go test ./...                      # 单元测试

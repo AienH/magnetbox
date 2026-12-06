@@ -1,0 +1,12 @@
+# Minimal runtime image for a prebuilt magnetbox binary.
+# Build flow on the host (see README "Swarm deployment (separated frontend/backend)"):
+#   1) build the Go binary for the target platform
+#   2) docker build -f Dockerfile.min -t magnetbox:<version> .
+#
+# This image is intentionally standalone: it never FROMs a previous magnetbox
+# release, so every version is independently deletable.
+FROM alpine:latest
+RUN apk add --no-cache ffmpeg ca-certificates tzdata
+COPY magnetbox-linux-arm64 /usr/local/bin/magnetbox
+RUN chmod +x /usr/local/bin/magnetbox
+ENTRYPOINT ["/usr/local/bin/magnetbox"]
