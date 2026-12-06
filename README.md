@@ -1,6 +1,6 @@
 # MagnetBox
 
-A self-hosted downloader for **magnet links, BT torrents and plain HTTP direct links**, with **instant streaming playback** — start watching a file before it finishes downloading. One Go binary with the React UI embedded; one `docker compose` command builds and starts everything.
+A self-hosted downloader for **magnet links, BT torrents and plain HTTP direct links**, with **instant streaming playback** — start watching a file before it finishes downloading. One Go binary with the React UI embedded. Two Docker Compose deployment methods: a single container (simplest), or nginx in front serving the UI separately.
 
 > Current version: `0.1.x` · Go 1.27 · React 19 + Vite · unit tests + 31 end-to-end smoke checks passing.
 >
@@ -30,12 +30,22 @@ A self-hosted downloader for **magnet links, BT torrents and plain HTTP direct l
 - Reachable ports:
   - `8090` TCP — web UI / API
   - `51413` TCP **and** UDP — BitTorrent (peers + DHT need both; see step 5)
+- Method B additionally needs **Node.js 22+** on the host for the frontend build step (Method A builds the frontend inside Docker).
 
 ---
 
-## Deployment (5 steps, ~10 minutes)
+## Deployment
 
-### 1. Get the code
+Both methods are plain `docker compose`; pick by whether you want nginx in front:
+
+| | Method A — single container | Method B — separated |
+|---|---|---|
+| Containers | 1 (app + embedded UI) | 2 (nginx serves the UI, app is API-only) |
+| Choose it when… | first run, simplest path | you want TLS / reverse proxy / nginx features in front |
+
+### Method A — single container (recommended for a first run)
+
+#### 1. Get the code
 
 ```bash
 git clone https://github.com/AienH/magnetbox.git
@@ -44,7 +54,7 @@ cd magnetbox/backend
 
 The compose file and Dockerfile live in `backend/`; everything else is source.
 
-### 2. Configure
+#### 2. Configure
 
 ```bash
 cp .env.example .env
@@ -67,26 +77,45 @@ That's the only required change; everything else has sane defaults. The ones you
 | `HOST_CACHE_DIR` | `./cache` | HLS temp segments |
 | `MB_ALLOW_NO_AUTH` | `false` | skip login (trusted LAN only) |
 
-### 3. Build and start
+#### 3. Build and start
 
 ```bash
-docker compose up -d --build
+docker compose -f docker-compose.yml up -d --build
 ```
 
-This one command does everything, in order:
+(You are already in `backend/`, so plain `docker compose up -d --build` works too — Compose picks up `docker-compose.yml` automatically.)
+
+`docker-compose.yml` is the single file that builds, starts and wires everything:
+
+```yaml
+services:
+  magnetbox:
+    build: .                                    # multi-stage build via Dockerfile
+    image: magnetbox
+    ports:                                      # host ports → container
+      - "${MB_PORT:-8090}:8090/tcp"             # web UI / API
+      - "${MB_TORRENT_PORT:-51413}:51413/tcp"   # BitTorrent TCP
+      - "${MB_TORRENT_PORT:-51413}:51413/udp"  # BitTorrent UDP (DHT / peers)
+    volumes:                                   # host dirs (from .env) → container paths
+      - "${HOST_DATA_DIR:-./data}:/data"                    # database / keys / cache
+      - "${HOST_DOWNLOAD_DIR:-./downloads}:/downloads"     # finished downloads
+      - "${HOST_CACHE_DIR:-./cache}:/cache"                # HLS temp segments
+```
+
+Running the command does, in order:
 
 1. **Frontend build** — installs the React/Vite deps and compiles the UI.
 2. **Backend build** — compiles the static Go binary (CGO off) with the frontend embedded via `go:embed`.
 3. **Runtime image** — minimal `alpine` + `ffmpeg`/`ffprobe` + the binary.
-4. **Start** — creates the container, mounts the volumes from step 2, waits for `/api/ready`.
+4. **Start** — creates the container with the ports and volumes above, waits for `/api/ready`.
 
 The first build pulls base images and npm/Go modules, so expect a few minutes; later builds only rebuild changed layers. To run again later without rebuilding: `docker compose up -d`.
 
-### 4. Open it
+#### 4. Open it
 
 Browse to `http://<your-host-ip>:8090` and log in with the username/password from `.env`.
 
-### 5. Open the BitTorrent port
+#### 5. Open the BitTorrent port
 
 Peers and DHT need **both TCP and UDP on 51413**:
 
@@ -95,9 +124,54 @@ Peers and DHT need **both TCP and UDP on 51413**:
 
 Without this, downloads still work via trackers/HTTP, but peer connectivity is limited.
 
+### Method B — separated frontend / backend (nginx + API-only backend)
+
+Two containers: **nginx** serves the built UI as static files and proxies `/api`, `/webdav/` and `/stream/` to the **backend** container, which only runs the API and the download engine. Use this when you want nginx in front — TLS termination, a reverse proxy from elsewhere, or standard web-server caching.
+
+```
+browser ──:8090──▶ nginx ──┬─ static files (Vite build output)
+                          └─ proxy /api /webdav /stream ──▶ magnetbox:18090 (API + BT)
+```
+
+#### 1. Get the code & configure
+
+Identical to Method A steps 1–2: clone, `cd backend`, `cp .env.example .env`, set `MB_PASSWORD`.
+
+#### 2. Build the frontend (nginx will serve it)
+
+```bash
+cd web && npm ci && npm run build && cd ..
+```
+
+Vite writes the build output to `internal/webui/dist`. The compose file mounts that directory straight into nginx as `/frontend` — nothing to copy or upload. (This step must run **before** the first `up`; see the compose file header.)
+
+#### 3. Build and start both containers
+
+```bash
+docker compose -f docker-compose.separated.yml up -d --build
+```
+
+This one command does everything, in order:
+
+1. **Backend image build** — the multi-stage Dockerfile compiles the Go binary; it also embeds a copy of the UI, which is simply unused in this mode (nginx serves the UI instead). Docker layer cache skips the frontend rebuild if it didn't change.
+2. **Start `magnetbox`** — internal port `18090` (not published to the host), volumes mounted, waits for `/api/ready`.
+3. **Start `nginx`** — host port `8090`, serving the UI and proxying `/api`, `/webdav/`, `/stream/` to the backend.
+
+The first build pulls base images and npm/Go modules, so expect a few minutes.
+
+#### 4. Open it
+
+Browse to `http://<your-host-ip>:8090` and log in — same credentials as Method A.
+
+#### 5. Open the BitTorrent port
+
+Same as Method A step 5: forward host `51413` TCP+UDP, or set `MB_UPNP=true`. In this mode the backend container publishes the port directly.
+
 ---
 
 ## Where your data lives
+
+Identical for both methods:
 
 | In container | On host (default) | Contents |
 | --- | --- | --- |
@@ -105,9 +179,11 @@ Without this, downloads still work via trackers/HTTP, but peer connectivity is l
 | `/downloads` | `./downloads` | finished downloads |
 | `/cache` | `./cache` | HLS temp segments (auto-cleaned, cap `MB_CACHE_MAX_GB`) |
 
-Change the host side with `HOST_*_DIR` in `.env` — point them at NAS shares if you like. The container is disposable: everything lives in these host directories, so you can upgrade or re-deploy freely.
+Change the host side with `HOST_*_DIR` in `.env` — point them at NAS shares if you like. The containers are disposable: everything lives in these host directories, so you can upgrade or re-deploy freely.
 
 ## Everyday commands
+
+Method A:
 
 | Command | What it does |
 | --- | --- |
@@ -117,14 +193,17 @@ Change the host side with `HOST_*_DIR` in `.env` — point them at NAS shares if
 | `docker compose stop` | stop (data stays) |
 | `docker compose down` | stop and remove the container (data stays) |
 
+Method B: add `-f docker-compose.separated.yml` to the same commands, e.g. `docker compose -f docker-compose.separated.yml logs -f`.
+
 **Upgrade to a new version:**
 
 ```bash
 git pull
-docker compose up -d --build
+docker compose up -d --build            # Method A
+docker compose -f docker-compose.separated.yml up -d --build   # Method B
 ```
 
-Compose rebuilds the image and recreates the container; your `.env` and host directories are untouched.
+Compose rebuilds the image(s) and recreates the container(s); your `.env` and host directories are untouched.
 
 ---
 
@@ -266,6 +345,7 @@ Smoke coverage: HTTP multi-connection download with byte verification, BT file s
 - **Port already in use** — something else owns 8090/51413; change `MB_PORT` (web) or stop the other service.
 - **Downloads stall with 0 peers** — 51413 TCP+UDP not reachable from outside; do step 5 (or check from a device outside your LAN).
 - **Login fails right after start** — check `MB_USERNAME`/`MB_PASSWORD` in `.env`; the file is read at `up`, so re-run `docker compose up -d` after editing it.
+- **Method B: nginx serves a blank page / 404** — the frontend wasn't built before `up`; run `cd web && npm run build` (step 2) and restart nginx: `docker compose -f docker-compose.separated.yml restart nginx`.
 - **HEVC/4K won't play** — the codec or browser can't direct-play; the app falls back to HLS automatically, or set `MB_ALLOW_TRANSCODE=true` for exotic codecs (CPU cost).
 - **First HLS play is slow** — one-time `ffprobe` probe + first segment (~0.2–1s); subsequent plays are instant.
 
