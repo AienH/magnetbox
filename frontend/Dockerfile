@@ -15,5 +15,7 @@ FROM nginx:alpine
 COPY --from=build /app/internal/webui/dist/ /usr/share/nginx/html/
 COPY nginx.conf.template /etc/nginx/nginx.conf.template
 COPY docker-entrypoint.d/40-render-backend.sh /docker-entrypoint.d/40-render-backend.sh
-# ensure the render script is executable (COPY may not preserve the mode)
-RUN chmod +x /docker-entrypoint.d/40-render-backend.sh
+# uploaded files may carry Windows CRLF line endings: strip them (a \r in the
+# shebang makes the entrypoint fail with "not found") and make the script executable
+RUN sed -i 's/\r$//' /etc/nginx/nginx.conf.template /docker-entrypoint.d/40-render-backend.sh \
+    && chmod +x /docker-entrypoint.d/40-render-backend.sh
