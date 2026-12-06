@@ -1,0 +1,64 @@
+version: '3.8'
+
+services:
+  magnetbox:
+    image: magnetbox:0.1.24
+    ports:
+      - "51413:51413/tcp"
+      - "51413:51413/udp"
+    environment:
+      MB_HOST: "0.0.0.0"
+      MB_PORT: "8090"
+      MB_USERNAME: "${MB_USERNAME}"
+      MB_PASSWORD: "${MB_PASSWORD}"
+      MB_DATA_DIR: "/data"
+      MB_DOWNLOAD_DIR: "/downloads"
+      MB_CACHE_DIR: "/cache"
+      MB_TORRENT_PORT: "51413"
+      MB_DHT: "true"
+      MB_UPNP: "false"
+      MB_ALLOW_TRANSCODE: "${MB_ALLOW_TRANSCODE}"
+      MB_MAX_SERVE_RATE: "${MB_MAX_SERVE_RATE}"
+      MB_TRACKERS: "${MB_TRACKERS}"
+      MB_SAMBA_HOST: "${MB_SAMBA_HOST}"
+      MB_SAMBA_USER: "${MB_SAMBA_USER}"
+      MB_SAMBA_PASS: "${MB_SAMBA_PASS}"
+      MB_SAMBA_SHARES: "${MB_SAMBA_SHARES}"
+      MB_SMB_SHARE_DIR: "${MB_SMB_SHARE_DIR}"
+      MB_TORRENT_SOCKS5: "${MB_TORRENT_SOCKS5}"
+      MB_TORRENT_SOCKS5_ONLY: "${MB_TORRENT_SOCKS5_ONLY}"
+      MB_BT_LOG_LEVEL: "${MB_BT_LOG_LEVEL}"
+      HTTP_PROXY: "${HTTP_PROXY}"
+      HTTPS_PROXY: "${HTTPS_PROXY}"
+      NO_PROXY: "${NO_PROXY}"
+      TZ: "${TZ}"
+    volumes:
+      - ./data:/data
+      - ./data/downloads:/downloads
+      - ./cache:/cache
+      - ./logs:/var/log/magnetbox
+      # Same host directory the samba_samba service exports as "hua".
+      # Read-write so imports/uploads and the share stay in sync.
+      - /data/swarm/app/samba/data/share/hua:/smb-share/hua
+    deploy:
+      mode: replicated
+      replicas: 1
+      resources:
+        limits:
+          memory: 1G
+          cpus: '1.5'
+      placement:
+        constraints:
+          - node.labels.magnetbox==1
+      restart_policy:
+        condition: any
+        delay: 5s
+        max_attempts: 3
+    networks:
+      - app
+
+
+networks:
+  app:
+    external:
+      name: "magnetbox_net"
