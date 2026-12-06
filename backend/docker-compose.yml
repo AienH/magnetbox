@@ -10,6 +10,8 @@ services:
     image: magnetbox:0.1.0
     container_name: magnetbox
     restart: unless-stopped
+    networks:
+      - magnetbox-net
 
     # BitTorrent needs both TCP and UDP on the same port for peers/DHT.
     ports:
@@ -68,3 +70,10 @@ services:
       timeout: 5s
       start_period: 15s
       retries: 3
+
+networks:
+  # Shared with the optional xray proxy (xray/docker-compose.yml) so the
+  # service name resolves when MB_TORRENT_SOCKS5=xray:1080 is set.
+  magnetbox-net:
+    name: magnetbox-net
+    driver: bridge

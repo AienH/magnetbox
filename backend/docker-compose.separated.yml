@@ -55,6 +55,8 @@ services:
       - "51413:51413/tcp"
       - "51413:51413/udp"
     restart: unless-stopped
+    networks:
+      - magnetbox-net
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:18090/api/ready"]
       interval: 30s
@@ -75,3 +77,10 @@ services:
     depends_on:
       - magnetbox
     restart: unless-stopped
+
+networks:
+  # Shared with the optional xray proxy (xray/docker-compose.yml) so the
+  # service name resolves when MB_TORRENT_SOCKS5=xray:1080 is set.
+  magnetbox-net:
+    name: magnetbox-net
+    driver: bridge

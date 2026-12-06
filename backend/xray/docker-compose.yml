@@ -1,0 +1,26 @@
+# Xray proxy (optional) — the BT engine's outbound proxy.
+#
+# Build on demand, only when you need the proxy:
+#   cd xray && docker compose up -d --build
+#
+# Runs a SOCKS5 inbound on 1080. To route the download engine through it,
+# add MB_TORRENT_SOCKS5=xray:1080 to the magnetbox service environment in
+# docker-compose.yml / docker-compose.separated.yml (the shared network below
+# makes the service name resolvable from the main stack).
+services:
+  xray:
+    build: .
+    image: magnetbox-xray
+    container_name: magnetbox-xray
+    restart: unless-stopped
+    networks:
+      - magnetbox-net
+    ports:
+      # SOCKS5 inbound; keep it internal unless you need it elsewhere:
+      # "127.0.0.1:1080:1080/tcp"
+      - "1080:1080/tcp"
+
+networks:
+  magnetbox-net:
+    name: magnetbox-net
+    driver: bridge
