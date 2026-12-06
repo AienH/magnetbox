@@ -125,7 +125,7 @@ Choose this when you need TLS, a reverse proxy, or other nginx features in front
 - `backend/`: the Go binary for the API and download engine, internal port `18090`, never published to the host.
 - `frontend/`: multi-stage build, `node` stage compiles the React UI, `nginx` stage packages it into one image. Serves the UI on `:8090` and proxies `/api`, `/webdav/` and `/stream/` to the backend.
 
-Both stacks join the shared `magnetbox-net` network, so the frontend reaches the backend by service name (`magnetbox:18090`). The nginx config is a template rendered at container start from `BACKEND_ADDR`, so the same frontend image can front any backend on that network.
+Both stacks join the shared `magnetbox-net` network, so the frontend reaches the backend by service name (`magnetbox:18090`). The nginx config is a template rendered at container start from `MAGNETBOX_API`, so the same frontend image can front any backend on that network.
 
 **1. Start the backend**
 
@@ -148,7 +148,7 @@ Same as Method A, step 5: forward `51413` for TCP and UDP, or set `MB_UPNP=true`
 
 **4. Backend on another host**
 
-Edit `BACKEND_ADDR` in `frontend/docker-compose.yml` (for example `192.168.1.50:18090`). The nginx config is re-rendered at every start, so `docker compose up -d` applies it.
+Edit `MAGNETBOX_API` in `frontend/docker-compose.yml` (for example `192.168.1.50:18090`). The nginx config is re-rendered at every start, so `docker compose up -d` applies it.
 
 ### Optional: Xray outbound proxy
 
@@ -337,7 +337,7 @@ Smoke coverage: HTTP multi-connection download with byte verification, BT file s
 - **Port already in use**: something else owns `8090` or `51413`; change `MB_PORT` (web) or stop the other service.
 - **Downloads stall with 0 peers**: `51413` TCP and UDP are not reachable from outside; follow step 5 and check from a device outside your LAN.
 - **Login fails right after start**: check `MB_USERNAME` / `MB_PASSWORD` in `.env`; the file is read at `up`, so re-run `docker compose up -d` after editing it.
-- **Method B: UI loads but API calls fail**: the frontend cannot reach the backend. Check `BACKEND_ADDR` in the `frontend` service; the address must be reachable from the container, and the compose service name `magnetbox` works.
+- **Method B: UI loads but API calls fail**: the frontend cannot reach the backend. Check `MAGNETBOX_API` in the `frontend` service; the address must be reachable from the container, and the compose service name `magnetbox` works.
 - **HEVC/4K will not play**: the codec or browser cannot direct-play; the app falls back to HLS automatically, or set `MB_ALLOW_TRANSCODE=true` for exotic codecs at the cost of CPU.
 - **First HLS play is slow**: a one-time `ffprobe` probe plus the first segment (about 0.2 to 1 second); later plays are instant.
 

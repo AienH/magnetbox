@@ -1,5 +1,5 @@
 # nginx config template for the frontend image (Method B).
-# Rendered at container start: ${BACKEND_ADDR} is replaced
+# Rendered at container start: ${MAGNETBOX_API} is replaced
 # from the environment (see docker-entrypoint.d/40-render-backend.sh).
 # Because proxy_pass uses variables, nginx resolves the backend via Docker's
 # embedded DNS (127.0.0.11) at request time.
@@ -31,7 +31,7 @@ http {
         # straight through instead of buffering the full range in memory.
         # This block must come before /api/ (nginx picks the most-specific match).
         location ~ ^/api/(library/raw|tasks/[^/]+/files/[^/]+/raw) {
-            proxy_pass http://${BACKEND_ADDR};
+            proxy_pass http://${MAGNETBOX_API};
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -43,7 +43,7 @@ http {
 
         # General API
         location /api/ {
-            proxy_pass http://${BACKEND_ADDR};
+            proxy_pass http://${MAGNETBOX_API};
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -54,7 +54,7 @@ http {
 
         # WebDAV
         location /webdav/ {
-            proxy_pass http://${BACKEND_ADDR};
+            proxy_pass http://${MAGNETBOX_API};
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -65,7 +65,7 @@ http {
 
         # HLS stream segments
         location /stream/ {
-            proxy_pass http://${BACKEND_ADDR};
+            proxy_pass http://${MAGNETBOX_API};
             proxy_set_header Host $host;
             proxy_buffering off;
             proxy_read_timeout 3600;

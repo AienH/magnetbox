@@ -124,7 +124,7 @@ volumes:
 - `backend/`：Go 二进制，负责 API 和下载引擎，内部端口 `18090`，不发布到宿主。
 - `frontend/`：多阶段构建，`node` 阶段编译 React UI，`nginx` 阶段打成镜像。在 `:8090` 提供 UI，并把 `/api`、`/webdav/`、`/stream/` 反代到后端。
 
-两个栈都接入共享的 `magnetbox-net` 网络，前端用服务名 `magnetbox:18090` 直连后端。nginx 配置是模板，容器启动时用 `BACKEND_ADDR` 渲染，同一个前端镜像可接该网络上任何后端。
+两个栈都接入共享的 `magnetbox-net` 网络，前端用服务名 `magnetbox:18090` 直连后端。nginx 配置是模板，容器启动时用 `MAGNETBOX_API` 渲染，同一个前端镜像可接该网络上任何后端。
 
 **1. 启动后端**
 
@@ -147,7 +147,7 @@ docker compose up -d --build
 
 **4. 后端在别的机器上**
 
-在 `frontend/docker-compose.yml` 里改 `BACKEND_ADDR`（如 `192.168.1.50:18090`）。nginx 配置每次启动都会重新渲染，`docker compose up -d` 即生效。
+在 `frontend/docker-compose.yml` 里改 `MAGNETBOX_API`（如 `192.168.1.50:18090`）。nginx 配置每次启动都会重新渲染，`docker compose up -d` 即生效。
 
 ### 可选：Xray 出口代理
 
@@ -307,7 +307,7 @@ bash .run/smoke.sh                 # 31 项端到端冒烟（需本机 ffmpeg）
 - **端口被占用**：`8090` 或 `51413` 被别的服务占了；改 `MB_PORT` 或停掉那个服务。
 - **下载卡在 0 对端**：`51413` TCP+UDP 从外部不可达；按部署第 5 步在局域网外的设备上验证。
 - **启动后登录失败**：检查 `.env` 的 `MB_USERNAME` / `MB_PASSWORD`；文件在 `up` 时读取，改完要重跑 `docker compose up -d`。
-- **方案 B：页面能打开但接口报错**：前端连不上后端；检查 `frontend` 服务里的 `BACKEND_ADDR`，须从容器内可达，用 compose 服务名 `magnetbox:18090` 即可。
+- **方案 B：页面能打开但接口报错**：前端连不上后端；检查 `frontend` 服务里的 `MAGNETBOX_API`，须从容器内可达，用 compose 服务名 `magnetbox:18090` 即可。
 - **HEVC/4K 播不了**：编码或浏览器无法直出；应用自动回退 HLS，或设 `MB_ALLOW_TRANSCODE=true` 播冷门编码（CPU 开销）。
 - **首次 HLS 播放慢**：一次性 `ffprobe` 探测加首个分片（约 0.2 到 1 秒），之后的播放即时。
 

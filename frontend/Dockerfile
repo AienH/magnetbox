@@ -1,6 +1,6 @@
 # Frontend image for Method B: nginx + the built React UI in ONE image.
 # Stage 1 (node) compiles the UI; stage 2 (nginx) packages it.
-# The nginx config is templated: BACKEND_ADDR is rendered in
+# The nginx config is templated: MAGNETBOX_API is rendered in
 # at container start (docker-entrypoint.d/40-render-backend.sh), so the same
 # image can front ANY backend - the one in this compose file, or one elsewhere.
 FROM node:22-alpine AS build

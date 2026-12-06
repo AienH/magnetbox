@@ -15,7 +15,7 @@ services:
     ports:
       - "8090:8090"
     environment:
-      BACKEND_ADDR: magnetbox:18090
+      MAGNETBOX_API: magnetbox:18090
     networks:
       - magnetbox-net
 
