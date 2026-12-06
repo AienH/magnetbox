@@ -187,6 +187,8 @@ MB_PASSWORD='你的密码' ./magnetbox
 
 ## 架构
 
+交互式系统结构图：**[docs/system.html](docs/system.html)** - 用浏览器打开可查看完整组件与数据流。
+
 ```
 cmd/magnetbox          启动、优雅停机
 internal/config        环境变量配置与校验

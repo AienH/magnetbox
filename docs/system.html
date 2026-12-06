@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MagnetBox 系统结构图</title>
+<style>
+  :root {
+    --bg: #0f1420; --panel: #171e2e; --line: #2c3650;
+    --text: #dbe4f5; --dim: #8fa0c0; --accent: #4da3ff;
+    --green: #3ecf8e; --orange: #f5a623; --purple: #b07cff; --red: #ff6b6b;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    padding: 32px 20px 60px;
+  }
+  h1 { font-size: 20px; font-weight: 600; margin-bottom: 4px; }
+  .sub { color: var(--dim); font-size: 13px; margin-bottom: 28px; }
+  .diagram {
+    display: grid;
+    grid-template-columns: 220px 1fr 260px;
+    grid-template-rows: auto auto auto;
+    gap: 18px 26px;
+    align-items: stretch;
+    max-width: 1080px;
+    margin: 0 auto;
+  }
+  .node {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 14px 16px;
+    position: relative;
+  }
+  .node h3 { font-size: 14px; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+  .node ul { list-style: none; font-size: 12.5px; color: var(--dim); }
+  .node li { padding: 2.5px 0; }
+  .tag {
+    display: inline-block; font-size: 10.5px; padding: 1px 8px; border-radius: 99px;
+    border: 1px solid var(--line); color: var(--dim); margin-left: auto;
+  }
+  .browser { grid-column: 1; grid-row: 1 / 3; display: flex; flex-direction: column; }
+  .container { grid-column: 2; grid-row: 1 / 3; border-color: #35507e; }
+  .container h3 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); display: inline-block; }
+  .internet { grid-column: 3; grid-row: 1 / 3; display: flex; flex-direction: column; gap: 14px; }
+  .volumes { grid-column: 1 / 4; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .arrow-label {
+    grid-column: 2; grid-row: 3;
+    display: flex; justify-content: center; align-items: center; gap: 10px;
+    color: var(--dim); font-size: 12px;
+  }
+  .arrow-label span { padding: 4px 12px; border: 1px dashed var(--line); border-radius: 99px; }
+  .k { color: var(--accent); font-weight: 600; }
+  .g { color: var(--green); } .o { color: var(--orange); } .p { color: var(--purple); }
+  .code { font-family: Consolas, monospace; font-size: 11.5px; color: var(--orange); }
+  .legend { max-width: 1080px; margin: 26px auto 0; color: var(--dim); font-size: 12px; display: flex; gap: 22px; flex-wrap: wrap; }
+  .legend b { color: var(--text); font-weight: 600; }
+  @media (max-width: 900px) {
+    .diagram { grid-template-columns: 1fr; }
+    .browser, .container, .internet { grid-column: 1; grid-row: auto; }
+    .arrow-label { grid-column: 1; grid-row: auto; }
+    .volumes { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<h1>MagnetBox 系统结构</h1>
+<div class="sub">单容器部署 · 前端内嵌于 Go 二进制 · 数据全部落在宿主目录</div>
+
+<div class="diagram">
+  <!-- 浏览器 -->
+  <div class="node browser">
+    <h3>🖥️ 浏览器 / PWA <span class="tag">用户入口</span></h3>
+    <ul>
+      <li>新建任务：粘贴 <span class="code">magnet:</span> / <span class="code">.torrent</span> / 直链</li>
+      <li>React UI（Vite 构建，嵌入二进制）</li>
+      <li>播放：<span class="k">hls.js</span>（HLS）或 <span class="k">&lt;video&gt;</span> Range 直出</li>
+      <li>WebSocket 实时进度（零轮询）</li>
+      <li>登录 Cookie（HttpOnly）+ CSRF</li>
+    </ul>
+  </div>
+
+  <!-- 容器 -->
+  <div class="node container">
+    <h3><span class="dot"></span> magnetbox 容器 <span class="tag">alpine + ffmpeg</span></h3>
+    <ul>
+      <li><span class="g">Web UI / API</span> — chi 路由、鉴权、限流（:8090）</li>
+      <li><span class="g">下载引擎</span> — BT（anacrolix/torrent，DHT/Tracker/文件选择）· HTTP 多连接分片</li>
+      <li><span class="o">播放服务</span> — ffprobe 探测 → 决策 direct / hls / unsupported</li>
+      <li><span class="o">HLS 转封装</span> — ffmpeg -c copy 边下边读未完成文件</li>
+      <li><span class="p">SQLite</span> — 任务 / 历史 / 回收站（纯 Go，无 CGO）</li>
+    </ul>
+  </div>
+
+  <!-- 外部 -->
+  <div class="node internet">
+    <h3>🌐 外部网络</h3>
+    <ul>
+      <li>BT Tracker / DHT / 对等节点</li>
+      <li class="code">51413 TCP + UDP</li>
+      <li>HTTP 直链源服务器</li>
+      <li>（可选）Samba / WebDAV 客户端</li>
+    </ul>
+  </div>
+
+  <!-- 连线说明 -->
+  <div class="arrow-label">
+    <span>① magnet / 直链 / 上传 ──▶ API</span>
+    <span>② 任务 ──▶ 下载引擎 ──▶ 51413 对等连接</span>
+    <span>③ 播放请求 ──▶ ffprobe 探测 ──▶ ffmpeg 转封装 ──▶ HLS 回推浏览器</span>
+  </div>
+
+  <!-- 数据卷 -->
+  <div class="volumes">
+    <div class="node"><h3>📦 /data <span class="tag">HOST_DATA_DIR</span></h3><ul><li>SQLite 数据库</li><li>会话密钥 secret.key</li><li>种子缓存</li></ul></div>
+    <div class="node"><h3>📦 /downloads <span class="tag">HOST_DOWNLOAD_DIR</span></h3><ul><li>下载完成的文件</li><li>资源库 / 回收站</li><li>边下边播读取源</li></ul></div>
+    <div class="node"><h3>📦 /cache <span class="tag">HOST_CACHE_DIR</span></h3><ul><li>HLS 临时分片</li><li>自动清理</li><li>上限 MB_CACHE_MAX_GB</li></ul></div>
+  </div>
+</div>
+
+<div class="legend">
+  <span><b class="g">绿</b>：HTTP 接口层</span>
+  <span><b class="o">橙</b>：媒体播放链路</span>
+  <span><b class="p">紫</b>：持久化</span>
+  <span>播放链路：浏览器 → POST /hls → ffprobe → ffmpeg 从未完成文件转封装 → hls.js 拉流</span>
+</div>
+</body>
+</html>
