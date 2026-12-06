@@ -15,3 +15,5 @@ FROM nginx:alpine
 COPY --from=build /app/internal/webui/dist/ /usr/share/nginx/html/
 COPY nginx.conf.template /etc/nginx/nginx.conf.template
 COPY docker-entrypoint.d/40-render-backend.sh /docker-entrypoint.d/40-render-backend.sh
+# ensure the render script is executable (COPY may not preserve the mode)
+RUN chmod +x /docker-entrypoint.d/40-render-backend.sh
