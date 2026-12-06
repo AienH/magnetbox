@@ -5,6 +5,8 @@ services:
       dockerfile: Dockerfile
       args:
         VERSION: 0.1.0
+        # Go module proxy; set GOPROXY=https://goproxy.cn,direct behind the GFW
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
     image: magnetbox:0.1.0
     container_name: magnetbox
     restart: unless-stopped

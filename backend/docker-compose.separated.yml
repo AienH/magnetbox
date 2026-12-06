@@ -1,17 +1,24 @@
 # Separated frontend/backend deployment (README "Method B").
-# The nginx service serves the built frontend from ./internal/webui/dist,
-# so run the frontend build (cd web && npm run build) BEFORE the first up.
 #
 #   docker compose -f docker-compose.separated.yml up -d --build
+#
+# Both images are built by Compose — no Node.js needed on the host:
+#   frontend — Dockerfile.frontend: node stage builds the UI, nginx stage
+#              packages it; nginx proxies /api /webdav /stream to the backend
+#              address given by BACKEND_HOST / BACKEND_PORT (rendered at start).
+#   magnetbox — the Go binary (API + download engine), internal port 18090.
 services:
   magnetbox:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # Go module proxy; set GOPROXY=https://goproxy.cn,direct behind the GFW
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
     image: magnetbox:separated
     environment:
       MB_HOST: 0.0.0.0
-      MB_PORT: 18090            # internal only — nginx faces the world on 8090
+      MB_PORT: 18090            # internal only — the frontend faces the world on 8090
       MB_DATA_DIR: /data
       MB_DOWNLOAD_DIR: /downloads
       MB_CACHE_DIR: /cache
@@ -52,13 +59,16 @@ services:
       start_period: 15s
       retries: 3
 
-  nginx:
-    image: nginx:alpine
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    image: magnetbox-frontend
+    environment:
+      BACKEND_HOST: ${BACKEND_HOST:-magnetbox}     # backend address to proxy to
+      BACKEND_PORT: ${BACKEND_PORT:-18090}
     ports:
       - "8090:8090"
-    volumes:
-      - ./internal/webui/dist:/frontend:ro
-      - ./nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
       - magnetbox
     restart: unless-stopped

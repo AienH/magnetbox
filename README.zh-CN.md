@@ -30,7 +30,6 @@
 - 需要放行的端口：
   - `8090` TCP —— Web UI / API
   - `51413` TCP **和** UDP —— BitTorrent（对端 + DHT 两个都要，见第 5 步）
-- 方法 B 额外需要宿主机装 **Node.js 22+**（前端构建步骤；方法 A 的前端构建在 Docker 内完成）。
 
 ---
 
@@ -124,28 +123,29 @@ services:
 
 不放行也能用 Tracker/HTTP 下载，但对等连接会受限。
 
-### 方法 B —— 前后端分离（nginx + 纯 API 后端）
+### 方法 B —— 前后端分离（一个前端镜像 + 一个 API 镜像）
 
-两个容器：**nginx** 把构建好的 UI 作为静态文件提供，并把 `/api`、`/webdav/`、`/stream/` 反代到**后端**容器；后端只跑 API 和下载引擎。需要 nginx 前置时选它——TLS 终止、来自别处的反向代理、或标准 Web 服务器缓存。
+两个镜像都由 Compose 构建——宿主机不需要装 Node.js：
+
+- **前端镜像**（`Dockerfile.frontend`）—— 多阶段：一个 `node` 阶段编译 React UI，一个 `nginx` 阶段打包成一个镜像。nginx 把 UI 作为静态文件提供，并把 `/api`、`/webdav/`、`/stream/` 反代到后端。后端地址**不写死在镜像里**：nginx 配置是模板，容器启动时用 `BACKEND_HOST` / `BACKEND_PORT` 渲染生成，所以同一个镜像可以接任何后端——本 compose 里的，或别处运行的。
+- **后端镜像**（`Dockerfile`）—— Go 二进制（API + 下载引擎），内部端口 `18090`。
 
 ```
-浏览器 ──:8090──▶ nginx ──┬─ 静态文件（Vite 构建产物）
-                          └─ 反代 /api /webdav /stream ──▶ magnetbox:18090（API + BT）
+浏览器 ──:8090──▶ 前端镜像（nginx + 构建好的 UI）
+                    ├─ 静态文件
+                    └─ 反代 /api /webdav /stream ──▶ ${BACKEND_HOST}:${BACKEND_PORT}   （默认 magnetbox:18090）
 ```
 
 #### 1. 获取代码与配置
 
-与方法 A 的第 1–2 步完全相同：clone、`cd backend`、`cp .env.example .env`、设置 `MB_PASSWORD`。
-
-#### 2. 构建前端（nginx 将托管它）
-
 ```bash
-cd web && npm ci && npm run build && cd ..
+git clone https://github.com/AienH/magnetbox.git
+cd magnetbox/backend
+cp .env.example .env
+# 编辑 .env：至少设置 MB_PASSWORD=...
 ```
 
-Vite 把构建产物写到 `internal/webui/dist`。compose 文件把这个目录直接挂进 nginx 作为 `/frontend`——无需拷贝或上传。（此步必须在首次 `up` **之前**执行，见 compose 文件头部注释。）
-
-#### 3. 构建并启动两个容器
+#### 2. 构建并启动两个镜像
 
 ```bash
 docker compose -f docker-compose.separated.yml up -d --build
@@ -153,19 +153,22 @@ docker compose -f docker-compose.separated.yml up -d --build
 
 这一条命令依次完成：
 
-1. **后端镜像构建** —— Dockerfile 多阶段编译 Go 二进制；同时嵌入一份 UI（本模式不用它，nginx 负责发 UI；UI 没变时 Docker 层缓存会跳过前端重建）。
-2. **启动 `magnetbox`** —— 内部端口 `18090`（不发布到宿主），挂载数据卷，等待 `/api/ready`。
-3. **启动 `nginx`** —— 宿主端口 `8090`，发 UI 并把 `/api`、`/webdav/`、`/stream/` 反代到后端。
+1. **前端镜像构建** —— `node` 阶段安装 React/Vite 依赖并编译 UI；`nginx` 阶段把它打包成最终镜像。
+2. **后端镜像构建** —— Dockerfile 多阶段编译 Go 二进制（内嵌的那份 UI 本模式不用；UI 没变时 Docker 层缓存会跳过）。
+3. **启动 `magnetbox`** —— 内部端口 `18090`（不发布到宿主），挂载数据卷，等待 `/api/ready`。
+4. **启动 `frontend`** —— 宿主端口 `8090`；用 compose 里的 `BACKEND_HOST=magnetbox`、`BACKEND_PORT=18090` 渲染 nginx 配置，开始提供 UI 并反代。
 
 首次构建要拉取基础镜像和 npm/Go 依赖，耗时几分钟。
 
-#### 4. 打开
+#### 3. 打开
 
 浏览器访问 `http://<你的主机IP>:8090` 登录——账号密码与方法 A 相同。
 
-#### 5. 放行 BitTorrent 端口
+#### 4. 放行 BitTorrent 端口
 
 同方法 A 第 5 步：转发宿主 `51413` TCP+UDP，或设 `MB_UPNP=true`。本模式下端口由后端容器直接发布。
+
+**前端接别的后端** —— 在 `frontend` 服务的 environment 里设 `BACKEND_HOST` / `BACKEND_PORT`（比如另一台机器上的 `192.168.1.50` / `18090`）。nginx 配置每次启动都会重新渲染，改完执行 `docker compose up -d` 即生效。
 
 ---
 
@@ -345,7 +348,7 @@ bash .run/smoke.sh                 # 31 项端到端冒烟（需本机 ffmpeg）
 - **端口被占用** —— 8090/51413 被别的服务占了；改 `MB_PORT`（Web 端口）或停掉那个服务。
 - **下载卡在 0 对端** —— 51413 TCP+UDP 从外部不可达；做第 5 步（在局域网外的设备上验证）。
 - **启动后登录失败** —— 检查 `.env` 的 `MB_USERNAME`/`MB_PASSWORD`；文件在 `up` 时读取，改完要重跑 `docker compose up -d`。
-- **方法 B：nginx 空白页 / 404** —— 前端没在 `up` 前构建；执行第 2 步 `cd web && npm run build`，然后重启 nginx：`docker compose -f docker-compose.separated.yml restart nginx`。
+- **方法 B：页面能打开但接口报错** —— 前端连不上后端；检查 `frontend` 服务里的 `BACKEND_HOST` / `BACKEND_PORT`（须从容器内可达——compose 服务名 `magnetbox` 即可）。
 - **HEVC/4K 播不了** —— 编码或浏览器无法直出；应用自动回退 HLS，或设 `MB_ALLOW_TRANSCODE=true` 播冷门编码（CPU 开销）。
 - **首次 HLS 播放慢** —— 一次性 `ffprobe` 探测 + 首个分片（约 0.2–1 秒）；之后的播放即时。
 

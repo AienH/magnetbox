@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1
-
 # ---------------------------------------------------------------------------
 # Stage 1 — build the frontend. Vite writes straight into internal/webui/dist
 # (see web/vite.config.ts), which is what the Go binary embeds.
@@ -14,9 +12,13 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Stage 2 — compile the single static binary. CGO is off: modernc.org/sqlite
 # is pure Go, so the result runs on any Linux base without a C toolchain.
+# GOPROXY is a build arg so users behind the GFW can pass e.g.
+#   --build-arg GOPROXY=https://goproxy.cn,direct
 # ---------------------------------------------------------------------------
 FROM golang:1.27-alpine AS build
 WORKDIR /src
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/ ./cmd/

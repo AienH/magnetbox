@@ -1,0 +1,80 @@
+# nginx config template for the frontend image (Method B).
+# Rendered at container start: ${BACKEND_HOST} / ${BACKEND_PORT} are replaced
+# from the environment (see docker-entrypoint.d/40-render-backend.sh).
+# Because proxy_pass uses variables, nginx resolves the backend via Docker's
+# embedded DNS (127.0.0.11) at request time.
+
+worker_processes auto;
+events {
+    worker_connections 1024;
+}
+
+http {
+    resolver 127.0.0.11 valid=10s;
+
+    include       mime.types;
+    default_type  application/octet-stream;
+    sendfile      on;
+    keepalive_timeout 65;
+    gzip on;
+    gzip_types text/plain text/css application/javascript application/json;
+
+    server {
+        listen 8090;
+        server_name _;
+
+        # Static frontend (Vite build output copied to the default docroot)
+        root /usr/share/nginx/html;
+        index index.html;
+
+        # Raw media streaming — proxy_buffering off so nginx passes bytes
+        # straight through instead of buffering the full range in memory.
+        # This block must come before /api/ (nginx picks the most-specific match).
+        location ~ ^/api/(library/raw|tasks/[^/]+/files/[^/]+/raw) {
+            proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT};
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_buffering off;
+            proxy_read_timeout 3600;
+            proxy_send_timeout 3600;
+            client_max_body_size 0;
+        }
+
+        # General API
+        location /api/ {
+            proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT};
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_read_timeout 300;
+            proxy_send_timeout 300;
+            client_max_body_size 0;
+        }
+
+        # WebDAV
+        location /webdav/ {
+            proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT};
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_read_timeout 300;
+            proxy_send_timeout 300;
+            client_max_body_size 0;
+        }
+
+        # HLS stream segments
+        location /stream/ {
+            proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT};
+            proxy_set_header Host $host;
+            proxy_buffering off;
+            proxy_read_timeout 3600;
+            proxy_send_timeout 3600;
+        }
+
+        # SPA fallback
+        location / {
+            try_files $uri $uri/ /index.html;
+        }
+    }
+}
