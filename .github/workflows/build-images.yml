@@ -29,7 +29,7 @@ jobs:
           additional-contexts: frontend=frontend
           platforms: linux/arm64
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/magnetbox-backend:latest
+          tags: ghcr.io/${{(github.repository_owner | lower)}}/magnetbox-backend:latest
           build-args: |
             VERSION=0.1.0
             GOPROXY=https://goproxy.cn,direct
@@ -40,4 +40,4 @@ jobs:
           context: frontend
           platforms: linux/arm64
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/magnetbox-frontend:latest
+          tags: ghcr.io/${{(github.repository_owner | lower)}}/magnetbox-frontend:latest

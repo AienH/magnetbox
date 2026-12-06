@@ -31,7 +31,12 @@ http {
         # straight through instead of buffering the full range in memory.
         # This block must come before /api/ (nginx picks the most-specific match).
         location ~ ^/api/(library/raw|tasks/[^/]+/files/[^/]+/raw) {
-            proxy_pass http://${MAGNETBOX_API};
+            # Request-time resolution (backend may start after nginx): Docker's
+            # embedded DNS + a variable indirection, so the name is resolved per
+            # request instead of at nginx startup.
+            resolver 127.0.0.11 valid=10s ipv6=off;
+            set $mb_api ${MAGNETBOX_API};
+            proxy_pass http://$mb_api;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -43,7 +48,12 @@ http {
 
         # General API
         location /api/ {
-            proxy_pass http://${MAGNETBOX_API};
+            # Request-time resolution (backend may start after nginx): Docker's
+            # embedded DNS + a variable indirection, so the name is resolved per
+            # request instead of at nginx startup.
+            resolver 127.0.0.11 valid=10s ipv6=off;
+            set $mb_api ${MAGNETBOX_API};
+            proxy_pass http://$mb_api;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -54,7 +64,12 @@ http {
 
         # WebDAV
         location /webdav/ {
-            proxy_pass http://${MAGNETBOX_API};
+            # Request-time resolution (backend may start after nginx): Docker's
+            # embedded DNS + a variable indirection, so the name is resolved per
+            # request instead of at nginx startup.
+            resolver 127.0.0.11 valid=10s ipv6=off;
+            set $mb_api ${MAGNETBOX_API};
+            proxy_pass http://$mb_api;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -65,7 +80,12 @@ http {
 
         # HLS stream segments
         location /stream/ {
-            proxy_pass http://${MAGNETBOX_API};
+            # Request-time resolution (backend may start after nginx): Docker's
+            # embedded DNS + a variable indirection, so the name is resolved per
+            # request instead of at nginx startup.
+            resolver 127.0.0.11 valid=10s ipv6=off;
+            set $mb_api ${MAGNETBOX_API};
+            proxy_pass http://$mb_api;
             proxy_set_header Host $host;
             proxy_buffering off;
             proxy_read_timeout 3600;
