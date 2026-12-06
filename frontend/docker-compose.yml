@@ -1,0 +1,26 @@
+# Frontend stack: nginx + the built UI in one image.
+#
+#   cd frontend && docker compose up -d --build
+#
+# Serves the UI on :8090 and proxies /api /webdav /stream to the backend
+# stack (backend/docker-compose.yml) by service name on the shared
+# magnetbox-net network. No .env needed: the backend address is fixed
+# below - change it here if your backend runs elsewhere.
+services:
+  frontend:
+    build: .
+    image: magnetbox-frontend
+    container_name: magnetbox-frontend
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    environment:
+      BACKEND_HOST: magnetbox
+      BACKEND_PORT: "18090"
+    networks:
+      - magnetbox-net
+
+networks:
+  magnetbox-net:
+    name: magnetbox-net
+    driver: bridge
