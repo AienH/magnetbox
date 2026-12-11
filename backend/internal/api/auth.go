@@ -45,7 +45,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.respondError(w, r, apperr.BadRequest("credentials_required", "请输入用户名和密码"))
 		return
 	}
-	if req.Username != s.cfg.AuthUsername || !verifyPassword(s.cfg.AuthPassword, req.Password) {
+	username, password := s.settings.Credentials()
+	if req.Username != username || !verifyPassword(password, req.Password) {
 		time.Sleep(300 * time.Millisecond)
 		s.log.Warn("login failed", "requestId", logging.RequestID(r.Context()), "remote", remoteIP(r))
 		s.respondError(w, r, apperr.Unauthorized("bad_credentials", "用户名或密码错误"))
@@ -53,14 +54,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	token := newSessionToken()
 	expires := time.Now().Add(s.cfg.SessionTTL)
-	if err := s.st.CreateSession(r.Context(), hashToken(token), s.cfg.AuthUsername, expires); err != nil {
+	if err := s.st.CreateSession(r.Context(), hashToken(token), username, expires); err != nil {
 		s.respondError(w, r, apperr.Internal("session_store", "创建会话失败").WithCause(err))
 		return
 	}
 	_, _ = s.st.DeleteExpiredSessions(r.Context())
 	setSessionCookie(w, r, token, expires)
-	s.log.Info("login", "requestId", logging.RequestID(r.Context()), "remote", remoteIP(r), "username", s.cfg.AuthUsername)
-	writeJSON(w, http.StatusOK, loginResponse{Username: s.cfg.AuthUsername, ExpiresIn: int(s.cfg.SessionTTL.Seconds())})
+	s.log.Info("login", "requestId", logging.RequestID(r.Context()), "remote", remoteIP(r), "username", username)
+	writeJSON(w, http.StatusOK, loginResponse{Username: username, ExpiresIn: int(s.cfg.SessionTTL.Seconds())})
 }
 
 // handleLogout revokes the server-side session and clears the cookie.
@@ -74,8 +75,9 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 // handleMe tells the frontend whether it is signed in and whether auth is disabled.
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	username, _ := s.settings.Credentials()
 	if s.cfg.AllowNoAuth {
-		writeJSON(w, http.StatusOK, meResponse{Authenticated: true, Username: s.cfg.AuthUsername, NoAuth: true})
+		writeJSON(w, http.StatusOK, meResponse{Authenticated: true, Username: username, NoAuth: true})
 		return
 	}
 	cookie, err := r.Cookie(cookieName)
@@ -83,10 +85,9 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, meResponse{Authenticated: false})
 		return
 	}
-	sess, err := s.st.GetSession(r.Context(), hashToken(cookie.Value))
-	if err != nil {
+	if _, err := s.st.GetSession(r.Context(), hashToken(cookie.Value)); err != nil {
 		writeJSON(w, http.StatusOK, meResponse{Authenticated: false})
 		return
 	}
-	writeJSON(w, http.StatusOK, meResponse{Authenticated: true, Username: sess.Username})
+	writeJSON(w, http.StatusOK, meResponse{Authenticated: true, Username: username})
 }

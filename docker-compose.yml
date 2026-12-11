@@ -2,7 +2,7 @@
 # To build from source instead, change `image:` to `build: .`
 services:
   magnetbox:
-    image: ienah/magnetbox:0.1.24
+    image: ienah/magnetbox:0.1.25
     container_name: magnetbox
     restart: unless-stopped
     ports:

@@ -46,7 +46,6 @@ func (s *Server) requestID(next http.Handler) http.Handler {
 	})
 }
 
-
 // accessLog records one line per request with the request ID, status and duration.
 func (s *Server) accessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +129,8 @@ func (s *Server) cors(next http.Handler) http.Handler {
 func (s *Server) requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.AllowNoAuth {
-			next.ServeHTTP(w, r.WithContext(contextWithUsername(r.Context(), s.cfg.AuthUsername)))
+			username, _ := s.settings.Credentials()
+			next.ServeHTTP(w, r.WithContext(contextWithUsername(r.Context(), username)))
 			return
 		}
 		cookie, err := r.Cookie(cookieName)
@@ -188,7 +188,6 @@ func (s *Server) sameOriginOnly(r *http.Request) bool {
 	}
 	return false
 }
-
 
 func contextWithUsername(ctx context.Context, username string) context.Context {
 	return context.WithValue(ctx, ctxKeyUsername, username)

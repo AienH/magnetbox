@@ -16,9 +16,9 @@ import (
 // not implement PUT/MKCOL/DELETE — uploads and moves go through the REST API.
 
 type davMultistatus struct {
-	XMLName   xml.Name       `xml:"D:multistatus"`
-	XmlnsD    string         `xml:"xmlns:D,attr"`
-	Responses []davResponse  `xml:"D:response"`
+	XMLName   xml.Name      `xml:"D:multistatus"`
+	XmlnsD    string        `xml:"xmlns:D,attr"`
+	Responses []davResponse `xml:"D:response"`
 }
 
 type davResponse struct {
@@ -32,11 +32,11 @@ type davPropstat struct {
 }
 
 type davProp struct {
-	DisplayName   string             `xml:"D:displayname"`
-	ResourceType  davResourceType    `xml:"D:resourcetype"`
-	ContentLength int64              `xml:"D:getcontentlength"`
-	LastModified  string             `xml:"D:getlastmodified"`
-	ContentType   string             `xml:"D:getcontenttype,omitempty"`
+	DisplayName   string          `xml:"D:displayname"`
+	ResourceType  davResourceType `xml:"D:resourcetype"`
+	ContentLength int64           `xml:"D:getcontentlength"`
+	LastModified  string          `xml:"D:getlastmodified"`
+	ContentType   string          `xml:"D:getcontenttype,omitempty"`
 }
 
 type davResourceType struct {
@@ -48,7 +48,8 @@ type davResourceType struct {
 func (s *Server) handleWebDAV(w http.ResponseWriter, r *http.Request) {
 	if !s.cfg.AllowNoAuth {
 		user, pass, ok := r.BasicAuth()
-		if !ok || user != s.cfg.AuthUsername || pass != s.cfg.AuthPassword {
+		expectedUser, expectedPass := s.settings.Credentials()
+		if !ok || user != expectedUser || !verifyPassword(expectedPass, pass) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="magnetbox", charset="UTF-8"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return

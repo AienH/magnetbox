@@ -29,6 +29,7 @@ func (s *Server) startMaintenance(ctx context.Context) {
 func (s *Server) maintenanceTick(ctx context.Context) {
 	s.purgeExpiredTrash(ctx)
 	s.recordCompletedHistory(ctx)
+	s.sweepUploadSessions()
 }
 
 func (s *Server) purgeExpiredTrash(ctx context.Context) {
@@ -46,9 +47,18 @@ func (s *Server) purgeExpiredTrash(ctx context.Context) {
 	}
 }
 
+// recordCompletedHistory appends finished downloads to the history table once.
+// It records both StatusCompleted and StatusSeeding tasks that have finished
+// downloading (Completed >= Total), because tasks with SeedRatio=0 stay
+// seeding forever and would otherwise never be recorded.
 func (s *Server) recordCompletedHistory(ctx context.Context) {
 	for _, snap := range s.mg.List(false) {
-		if snap.Status != engine.StatusCompleted {
+		// Record both completed and seeding tasks that have finished downloading
+		if snap.Status != engine.StatusCompleted && snap.Status != engine.StatusSeeding {
+			continue
+		}
+		// Only record if download is actually complete
+		if snap.TotalSize > 0 && snap.CompletedSize < snap.TotalSize {
 			continue
 		}
 		kind := snap.Kind

@@ -9,11 +9,11 @@ import (
 
 // Session is a server-side login session; only the hash of the cookie token is stored.
 type Session struct {
-	TokenHash   string
-	Username    string
-	CreatedAt   time.Time
-	ExpiresAt   time.Time
-	LastSeenAt  time.Time
+	TokenHash  string
+	Username   string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	LastSeenAt time.Time
 }
 
 // CreateSession stores a new login session.
@@ -83,4 +83,20 @@ func (s *Store) GetSetting(ctx context.Context, key string) (string, bool, error
 func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
 	return err
+}
+
+// SetSettings upserts several runtime settings atomically, so a credential or
+// proxy change is never persisted half-applied.
+func (s *Store) SetSettings(ctx context.Context, values map[string]string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for k, v := range values {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, k, v); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

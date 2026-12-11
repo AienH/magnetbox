@@ -65,12 +65,13 @@ type Config struct {
 	// direct dial only if the proxy is unreachable, so the proxy stays
 	// non-critical. When true, proxy failures fail hard.
 	TorrentSocksOnly bool
-	// HTTPSocks5 is the SOCKS5 endpoint for outbound HTTP(S): HTTP tracker
-	// announces, torrent-file URLs and search. Each connection tries the proxy
-	// first and falls back to a direct dial. Defaults to TorrentSocks5.
-	HTTPSocks5 string
-	DHT        bool
-	UPnP        bool // ask the router to forward TorrentPort automatically
+	// ProxyEnabled and ProxyURL are the bootstrap values for the runtime proxy
+	// setting managed from System Settings. They only seed an empty database;
+	// after the first start the value persisted in SQLite wins.
+	ProxyEnabled bool
+	ProxyURL     string
+	DHT          bool
+	UPnP         bool // ask the router to forward TorrentPort automatically
 	// DisableIPv6 keeps the BitTorrent client on IPv4 only. Many NAS/self-hosted
 	// networks have an IPv6 default route but no working IPv6 outbound; without
 	// this, DHT binds to [::] and every query to an IPv4 peer's IPv6 address
@@ -112,7 +113,8 @@ type Config struct {
 	SambaShares []string // share names to expose, e.g. ["media","backup"]
 
 	// Upload
-	UploadMaxBytes int64 // max file size for a single upload; default 4 GiB
+	UploadMaxBytes int64 // max file size for a single upload; 0 means unlimited
+	UploadThrottle int64 // per-client upload throughput in bytes/s; 0 means unlimited
 
 	// SmbShareDir is the local filesystem path that the Samba share is mounted at.
 	// When set, /api/smb/browse and /api/smb/import are enabled.
@@ -121,6 +123,10 @@ type Config struct {
 	// MaxServeRate limits per-client raw file serving throughput in bytes/s.
 	// Default 100 MiB/s. 0 disables the cap.
 	MaxServeRate int64
+
+	// Translation (Chinese→English for dual-language search)
+	YoudaoAppID string // Youdao API app ID; empty = built-in dictionary only
+	YoudaoKey   string // Youdao API key; empty = built-in dictionary only
 }
 
 // Load reads the environment, applies defaults, normalises values and validates the result.
@@ -140,7 +146,8 @@ func Load() (*Config, error) {
 		TorrentPort:       envInt("TORRENT_PORT", 51413),
 		TorrentSocks5:     envStr("TORRENT_SOCKS5", ""),
 		TorrentSocksOnly:  envBool("TORRENT_SOCKS5_ONLY", false),
-		HTTPSocks5:        envStr("HTTP_SOCKS5", ""),
+		ProxyEnabled:      envBool("PROXY_ENABLED", false),
+		ProxyURL:          envStr("PROXY_URL", ""),
 		DHT:               envBool("DHT", true),
 		UPnP:              envBool("UPNP", true),
 		DisableIPv6:       envBool("DISABLE_IPV6", true),
@@ -169,16 +176,18 @@ func Load() (*Config, error) {
 		SambaUser:      envStr("SAMBA_USER", ""),
 		SambaPass:      os.Getenv(EnvPrefix + "SAMBA_PASS"),
 		SambaShares:    envList("SAMBA_SHARES", nil),
-		UploadMaxBytes: int64(4 << 30), // 4 GiB
+		UploadMaxBytes: 0, // 0 = no per-file limit; MB_UPLOAD_MAX can still set one
+		UploadThrottle: 0, // 0 = no HTTP upload throttle; MB_UPLOAD_RATE can set one
 		SmbShareDir:    envStr("SMB_SHARE_DIR", ""),
 		MaxServeRate:   100 << 20, // 100 MiB/s default; prevents board hard-reset on LAN streaming
+
+		YoudaoAppID: os.Getenv(EnvPrefix + "YOUDAO_APP_ID"),
+		YoudaoKey:   os.Getenv(EnvPrefix + "YOUDAO_KEY"),
 	}
 
-	// Outbound HTTP reuses the torrent SOCKS5 proxy unless overridden, with a
-	// direct fallback per connection in netx.FallbackDialer.
-	if c.HTTPSocks5 == "" {
-		c.HTTPSocks5 = c.TorrentSocks5
-	}
+	// Outbound HTTP uses the runtime proxy setting managed from System Settings.
+	// No HTTP_PROXY/HTTPS_PROXY environment coupling: when the switch is off the
+	// downloader always connects directly.
 
 	// MB_MAX_SERVE_RATE caps per-client raw file serving (WebDAV + raw endpoints)
 	// in bytes/s. Prevents a LAN client from saturating I/O and hard-resetting
@@ -203,10 +212,18 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("%sUPLOAD_LIMIT: %w", EnvPrefix, err)
 		}
 	}
-	// MB_UPLOAD_MAX accepts human-friendly sizes ("4GiB", "500MiB") as well as raw bytes.
+	// MB_UPLOAD_MAX accepts human-friendly sizes ("4GiB", "500MiB") as well as raw
+	// bytes. Unset or 0 means unlimited.
 	if raw := strings.TrimSpace(os.Getenv(EnvPrefix + "UPLOAD_MAX")); raw != "" {
 		if c.UploadMaxBytes, err = ParseRate(raw); err != nil {
 			return nil, fmt.Errorf("%sUPLOAD_MAX: %w", EnvPrefix, err)
+		}
+	}
+	// MB_UPLOAD_RATE caps HTTP upload throughput per client. 0/unset means the
+	// upload is only limited by disk and network speed.
+	if raw := strings.TrimSpace(os.Getenv(EnvPrefix + "UPLOAD_RATE")); raw != "" {
+		if c.UploadThrottle, err = ParseRate(raw); err != nil {
+			return nil, fmt.Errorf("%sUPLOAD_RATE: %w", EnvPrefix, err)
 		}
 	}
 
@@ -226,9 +243,9 @@ func (c *Config) validate() error {
 	if c.TorrentPort < 0 || c.TorrentPort > 65535 {
 		fail("%sTORRENT_PORT must be within 0-65535, got %d", EnvPrefix, c.TorrentPort)
 	}
-	if c.AuthPassword == "" && !c.AllowNoAuth {
-		fail("%sPASSWORD is required; set it, or set %sALLOW_NO_AUTH=true on a trusted LAN", EnvPrefix, EnvPrefix)
-	}
+	// MB_PASSWORD is only the bootstrap credential. An existing installation may
+	// have changed the password from System Settings, so the effective password
+	// is validated in internal/settings after the database has been opened.
 	if c.MaxDownloadRate < 0 || c.MaxUploadRate < 0 {
 		fail("%sDOWNLOAD_LIMIT and %sUPLOAD_LIMIT must not be negative", EnvPrefix, EnvPrefix)
 	}
@@ -280,8 +297,11 @@ func (c *Config) validate() error {
 	if c.TrashTTLDays < 1 || c.TrashTTLDays > 3650 {
 		fail("%sTRASH_TTL_DAYS must be within 1-3650, got %d", EnvPrefix, c.TrashTTLDays)
 	}
-	if c.UploadMaxBytes < 1 {
-		fail("%sUPLOAD_MAX must be a positive size", EnvPrefix)
+	if c.UploadMaxBytes < 0 {
+		fail("%sUPLOAD_MAX must be zero (unlimited) or a positive size", EnvPrefix)
+	}
+	if c.UploadThrottle < 0 {
+		fail("%sUPLOAD_RATE must be zero (unlimited) or a positive rate", EnvPrefix)
 	}
 	if len(errs) > 0 {
 		return errors.Join(errs...)

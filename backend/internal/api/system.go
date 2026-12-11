@@ -9,6 +9,8 @@ import (
 	"magnetbox/internal/apperr"
 	"magnetbox/internal/config"
 	"magnetbox/internal/engine"
+	"magnetbox/internal/logging"
+	"magnetbox/internal/settings"
 )
 
 type limitsRequest struct {
@@ -22,25 +24,49 @@ type pathsInfo struct {
 	Cache    string `json:"cache"`
 }
 
+// storageInfo describes the filesystem behind the download directory so the UI
+// can show real free space and warn before a large upload fills the disk.
+type storageInfo struct {
+	Path      string `json:"path"`
+	Total     int64  `json:"total"`
+	Free      int64  `json:"free"`
+	Used      int64  `json:"used"`
+	Available bool   `json:"available"`
+}
+
+// trashInfo summarises the recycle bin so the storage card can offer a cleanup.
+type trashInfo struct {
+	Count int   `json:"count"`
+	Bytes int64 `json:"bytes"`
+}
+
 type systemInfo struct {
-	Version     string        `json:"version"`
-	StartedAt   time.Time     `json:"startedAt"`
-	Uptime      string        `json:"uptime"`
-	Stats       engine.Stats  `json:"stats"`
-	Paths       pathsInfo     `json:"paths"`
-	FfmpegPath  string        `json:"ffmpegPath"`
-	Trackers    []string      `json:"trackers"`
-	DHT         bool          `json:"dht"`
-	TorrentPort int           `json:"torrentPort"`
-	AuthEnabled bool          `json:"authEnabled"`
-	Stream      streamPolicy  `json:"stream"`
+	Version        string       `json:"version"`
+	StartedAt      time.Time    `json:"startedAt"`
+	Uptime         string       `json:"uptime"`
+	Stats          engine.Stats `json:"stats"`
+	Paths          pathsInfo    `json:"paths"`
+	Storage        storageInfo  `json:"storage"`
+	Trash          trashInfo    `json:"trash"`
+	UploadMaxBytes int64        `json:"uploadMaxBytes"`
+	UploadThrottle int64        `json:"uploadThrottle"`
+	FfmpegPath     string       `json:"ffmpegPath"`
+	Trackers       []string     `json:"trackers"`
+	DHT            bool         `json:"dht"`
+	UPnP           bool         `json:"upnp"`
+	TorrentPort    int          `json:"torrentPort"`
+	AuthEnabled    bool         `json:"authEnabled"`
+	LogFile        string       `json:"logFile"`
+	LogLevel       string       `json:"logLevel"`
+	LogFormat      string       `json:"logFormat"`
+	Stream         streamPolicy `json:"stream"`
 }
 
 type streamPolicy struct {
-	HEVC            bool   `json:"hevc"`
-	AllowTranscode  bool   `json:"allowTranscode"`
-	HLSSegmentSeconds int  `json:"hlsSegmentSeconds"`
-	ReadaheadBytes  int64  `json:"readaheadBytes"`
+	HEVC              bool  `json:"hevc"`
+	AllowTranscode    bool  `json:"allowTranscode"`
+	HLSSegmentSeconds int   `json:"hlsSegmentSeconds"`
+	ReadaheadBytes    int64 `json:"readaheadBytes"`
 }
 
 // handleHealth is the liveness probe: the process is up and serving.
@@ -65,17 +91,55 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 
 // handleSystemInfo returns the runtime summary shown on the status page.
 func (s *Server) handleSystemInfo(w http.ResponseWriter, r *http.Request) {
+	storage := storageInfo{Path: s.cfg.DownloadDir}
+	if total, free, err := diskStats(s.cfg.DownloadDir); err == nil {
+		used := total - free
+		if used < 0 {
+			used = 0
+		}
+		storage.Total, storage.Free, storage.Used, storage.Available = total, free, used, true
+	}
+	trash := trashInfo{}
+	if count, bytes, err := s.st.TrashStats(r.Context()); err == nil {
+		trash.Count, trash.Bytes = count, bytes
+	}
 	info := systemInfo{
 		Version: config.Version, StartedAt: s.started, Uptime: time.Since(s.started).Round(time.Second).String(),
 		Stats: s.mg.Stats(), Paths: pathsInfo{Data: s.cfg.DataDir, Download: s.cfg.DownloadDir, Cache: s.cfg.CacheDir},
-		FfmpegPath: s.cfg.FfmpegPath, Trackers: s.cfg.Trackers, DHT: s.cfg.DHT, TorrentPort: s.cfg.TorrentPort,
+		Storage: storage, Trash: trash,
+		UploadMaxBytes: s.cfg.UploadMaxBytes, UploadThrottle: s.cfg.UploadThrottle,
+		FfmpegPath: s.cfg.FfmpegPath, Trackers: s.cfg.Trackers, DHT: s.cfg.DHT, UPnP: s.cfg.UPnP, TorrentPort: s.cfg.TorrentPort,
 		AuthEnabled: !s.cfg.AllowNoAuth,
+		LogFile:     s.cfg.LogFile, LogLevel: s.cfg.LogLevel, LogFormat: s.cfg.LogFormat,
 		Stream: streamPolicy{
 			HEVC: s.cfg.StreamHEVC, AllowTranscode: s.cfg.AllowTranscode,
 			HLSSegmentSeconds: s.cfg.HLSSegmentSeconds, ReadaheadBytes: s.cfg.ReadaheadBytes,
 		},
 	}
 	writeJSON(w, http.StatusOK, info)
+}
+
+// handleGetSettings returns the editable account and proxy configuration.
+func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.settings.View())
+}
+
+// handleUpdateSettings applies a partial account/proxy update. An empty or
+// omitted password keeps the current one; the password is never returned.
+func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	defer drainAndClose(r)
+	var req settings.Update
+	if err := decodeJSON(w, r, &req); err != nil {
+		s.respondError(w, r, err)
+		return
+	}
+	view, err := s.settings.Update(r.Context(), req)
+	if err != nil {
+		s.respondError(w, r, apperr.BadRequest("invalid_settings", err.Error()))
+		return
+	}
+	s.log.Info("system settings changed", "requestId", logging.RequestID(r.Context()), "remote", remoteIP(r))
+	writeJSON(w, http.StatusOK, view)
 }
 
 // handleSetLimits changes the global bandwidth limits (bytes per second, 0 = unlimited).

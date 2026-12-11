@@ -122,6 +122,15 @@ func (s *Store) PurgeExpiredTrash(ctx context.Context) ([]TrashItem, error) {
 	return expired, err
 }
 
+// TrashStats returns the recycled item count and their total recorded size.
+func (s *Store) TrashStats(ctx context.Context) (int, int64, error) {
+	var count int
+	var bytes int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(SUM(size), 0) FROM trash`).Scan(&count, &bytes)
+	return count, bytes, err
+}
+
 // PurgeAllTrash deletes every trash record and returns them for physical cleanup.
 func (s *Store) PurgeAllTrash(ctx context.Context) ([]TrashItem, error) {
 	rows, err := s.db.QueryContext(ctx,

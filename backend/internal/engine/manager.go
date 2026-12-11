@@ -13,8 +13,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -34,6 +34,7 @@ import (
 	"magnetbox/internal/config"
 	"magnetbox/internal/logging"
 	"magnetbox/internal/netx"
+	rtsettings "magnetbox/internal/settings"
 	"magnetbox/internal/store"
 )
 
@@ -60,35 +61,36 @@ type Limits struct {
 
 // Stats is the process-wide summary shown in the status bar.
 type Stats struct {
-	Torrents      int     `json:"torrents"`
-	Downloading   int     `json:"downloading"`
-	Seeding       int     `json:"seeding"`
-	Paused        int     `json:"paused"`
-	Completed     int     `json:"completed"`
-	Failed        int     `json:"failed"`
-	DownSpeed     float64 `json:"downSpeed"`
-	UpSpeed       float64 `json:"upSpeed"`
-	ListenPort    int     `json:"listenPort"`
-	PublicIPs     []string `json:"publicIps"`
-	Limits        Limits  `json:"limits"`
+	Torrents    int      `json:"torrents"`
+	Downloading int      `json:"downloading"`
+	Seeding     int      `json:"seeding"`
+	Paused      int      `json:"paused"`
+	Completed   int      `json:"completed"`
+	Failed      int      `json:"failed"`
+	DownSpeed   float64  `json:"downSpeed"`
+	UpSpeed     float64  `json:"upSpeed"`
+	ListenPort  int      `json:"listenPort"`
+	PublicIPs   []string `json:"publicIps"`
+	Limits      Limits   `json:"limits"`
 }
 
 // Manager coordinates all tasks.
 type Manager struct {
-	cfg     *config.Config
-	log     *slog.Logger
-	st      *store.Store
-	client  *torrent.Client
-	storage storage.ClientImplCloser
-	dl      *rate.Limiter
-	ul      *rate.Limiter
-	http    *http.Client
+	cfg      *config.Config
+	log      *slog.Logger
+	st       *store.Store
+	settings *rtsettings.Service
+	client   *torrent.Client
+	storage  storage.ClientImplCloser
+	dl       *rate.Limiter
+	ul       *rate.Limiter
+	http     *http.Client
 
 	mu    sync.RWMutex
 	tasks map[string]*Task
 
-	subsMu sync.Mutex
-	subs   map[uint64]chan []Snapshot
+	subsMu  sync.Mutex
+	subs    map[uint64]chan []Snapshot
 	nextSub uint64
 
 	done   chan struct{}
@@ -100,29 +102,19 @@ type Manager struct {
 }
 
 // NewManager builds the BitTorrent client, restores persisted tasks and starts the sampler.
-func NewManager(cfg *config.Config, st *store.Store, log *slog.Logger) (*Manager, error) {
+func NewManager(cfg *config.Config, st *store.Store, set *rtsettings.Service, log *slog.Logger) (*Manager, error) {
 	m := &Manager{
-		cfg: cfg, st: st, log: log,
+		cfg: cfg, st: st, log: log, settings: set,
 		tasks: make(map[string]*Task),
 		subs:  make(map[uint64]chan []Snapshot),
 		done:  make(chan struct{}),
 		dl:    newLimiter(cfg.MaxDownloadRate),
 		ul:    newLimiter(cfg.MaxUploadRate),
 	}
-	httpTransport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
-		MaxIdleConnsPerHost:   64,
-		ForceAttemptHTTP2:     true,
-	}
-	if cfg.HTTPSocks5 != "" {
-		// SOCKS5 first, direct as a fallback, so outbound HTTP never hard-depends
-		// on the proxy being up.
-		httpTransport.Proxy = nil
-		httpTransport.DialContext = netx.NewFallbackDialer(cfg.HTTPSocks5).DialContext
-	}
+	// Direct links, torrent-file URLs, HTTP trackers and webseeds all use the
+	// proxy selected in System Settings. The decision is made per request, so
+	// enabling or disabling the proxy applies immediately without a restart.
+	httpTransport := netx.NewProxyTransport(set.Proxy)
 	m.http = &http.Client{
 		Transport: httpTransport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -142,13 +134,14 @@ func NewManager(cfg *config.Config, st *store.Store, log *slog.Logger) (*Manager
 	cc.UploadRateLimiter = m.ul
 	cc.Seed = true
 	cc.DisableWebtorrent = true
-	if cfg.HTTPSocks5 != "" {
-		// HTTP(S) tracker announces go through SOCKS5 with a direct fallback.
-		cc.HTTPProxy = nil
-		cc.TrackerDialContext = netx.NewFallbackDialer(cfg.HTTPSocks5).DialContext
-	} else {
-		cc.HTTPProxy = http.ProxyFromEnvironment
+	// Tracker announcements and metainfo downloads follow the same runtime
+	// proxy setting. HTTP proxies are negotiated by net/http; SOCKS5 is handled
+	// by the dialer. With the switch off every dial is direct.
+	cc.HTTPProxy = func(req *http.Request) (*url.URL, error) {
+		return netx.HTTPProxyURL(set.Proxy())
 	}
+	cc.TrackerDialContext = netx.NewProxyDialer(set.Proxy)
+	cc.HTTPDialContext = netx.NewProxyDialer(set.Proxy)
 	if cfg.TorrentSocks5 != "" {
 		// Our SOCKS5 dialer (added below) is the only outbound peer path, so the
 		// built-in direct dialers must not race it. The dialer itself still falls

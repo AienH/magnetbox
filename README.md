@@ -2,7 +2,7 @@
 
 A self-hosted downloader for magnet links, BT torrents and plain HTTP direct links in a single queue, with instant streaming playback: start watching a file before it finishes downloading. One Go binary with the React UI embedded. Docker Compose deployment: single container or separated frontend/backend.
 
-[中文](README.zh-CN.md) · Version `0.1.24` · Go 1.27 · React 19 + Vite
+[中文](README.zh-CN.md) · Version `0.1.25` · Go 1.27 · React 19 + Vite
 
 An interactive system diagram is available at [docs/system.html](docs/system.html). Open it in a browser for the full component and data-flow view.
 
@@ -28,10 +28,12 @@ An interactive system diagram is available at [docs/system.html](docs/system.htm
 - **HTTP multi-connection downloads**: direct links split into ranges (default 8 connections), resumable, with custom headers (Cookie/Referer).
 - **Live progress**: WebSocket pushes task snapshots and up/down speeds; the frontend never polls.
 - **Speed limits and queue**: global and per-task up/down limits, pause/resume, retry on failure.
-- **Auth and security**: cookie sessions (HttpOnly) plus CSRF, login rate limiting, safe response headers, loopback-only ffmpeg endpoint, path-traversal checks.
+- **Auth and security**: cookie sessions (HttpOnly) plus CSRF, login rate limiting, safe response headers, loopback-only ffmpeg endpoint, path-traversal checks. Login credentials can be changed at runtime from System Settings.
 - **Library management**: folders, move, recycle bin (default 7 days, auto-purged), download history, one-click re-download.
-- **File upload**: stream local media to the server, 4 GiB per file by default.
-- **Local playback**: `smb://` and `potplayer://` links, `.strm` files, and a read-only WebDAV service (`/webdav/`, Basic auth) for PotPlayer and VLC.
+- **File upload**: chunked, resumable streaming of local media, with no per-file cap by default.
+- **Local playback**: `smb://` and `potplayer://` links on desktop, MX Player / MX Player Pro / Android system-player intents on phones, `.strm` files, and a read-only WebDAV service (`/webdav/`, Basic auth) for PotPlayer and VLC.
+- **Optional outbound proxy**: HTTP(S) downloads, HTTP trackers and search connect directly by default. Turn on one HTTP/HTTPS/SOCKS5 proxy in System Settings to route them; no xray dependency and no `HTTP_PROXY` environment coupling.
+- **System Settings**: login account/password, proxy switch and address, and the original runtime information live on one page.
 - **PWA**: installable to the phone home screen.
 
 ## Deployment
@@ -66,8 +68,10 @@ cp backend/.env.example .env
 Open `.env` and set at least your password:
 
 ```dotenv
-MB_PASSWORD=change-me    # required
+MB_PASSWORD=change-me    # bootstrap credential
 ```
+
+This is the initial password. After the first login you can change the username and password (and the optional download proxy) under **System Settings**; the database value then takes precedence over `.env` on later starts.
 
 Everything else has a default. The ones you are most likely to change:
 
@@ -91,7 +95,7 @@ Compose picks up `docker-compose.yml` in the current directory automatically. Th
 
 **4. Open it**
 
-Browse to `http://<your-host-ip>:8090` and log in with the credentials from `.env`.
+Browse to `http://<your-host-ip>:8090` and log in with the bootstrap credentials from `.env`. Change them any time under **System Settings**.
 
 **5. Open the BitTorrent port**
 
@@ -144,30 +148,27 @@ cd ../frontend && docker compose up -d --build
 
 The multi-stage build compiles the React UI (node stage), the Go binary (golang stage, embeds the frontend via `go:embed`), and packages a minimal alpine runtime image with `ffmpeg`/`ffprobe`.
 
-### Xray outbound proxy (required for foreign downloads)
+### Optional: outbound proxy for foreign downloads
 
-`backend/xray/` provides geo-split outbound routing: domestic (CN) destinations go direct, foreign destinations go through VLESS. The backend uses it when `MB_TORRENT_SOCKS5` or `HTTP_PROXY` is set to `xray`.
+HTTP(S) downloads work without any proxy. If some hosts are unreachable from your network, enable a proxy in **System Settings** (switch on, then enter an address such as `http://127.0.0.1:7890`, `https://proxy:8443` or `socks5://proxy:1080`). The same setting is used for HTTP(S) downloads, HTTP tracker announces and search, and it applies immediately without a restart. Disabled means direct; enabled means the configured proxy is authoritative and a failure is reported instead of silently falling back.
 
-**Without xray running, downloads to foreign hosts will fail.** Start it before the backend:
+For a first start you can also seed it from the environment:
+
+```dotenv
+MB_PROXY_ENABLED=true
+MB_PROXY_URL=http://127.0.0.1:7890
+```
+
+`backend/xray/` still ships as one way to provide such a proxy (geo-split: CN direct, foreign via VLESS). It is optional; start it only if you want to use it:
 
 ```bash
 cd backend/xray
 docker compose up -d
 ```
 
-It runs a SOCKS5 inbound on `1080` and an HTTP inbound on `8118`. To route the download engine's connections through it, set this in `backend/.env`:
+It exposes a SOCKS5 inbound on `1080` and an HTTP inbound on `8118`, both on the shared `magnetbox-net` network. Point the download proxy at either one, for example `MB_PROXY_URL=http://xray:8118` (or configure the same address in System Settings).
 
-```dotenv
-MB_TORRENT_SOCKS5=xray:1080
-HTTP_PROXY=http://xray:8118
-HTTPS_PROXY=http://xray:8118
-```
-
-The xray container joins the `magnetbox-net` network, so the service name resolves from the app container. Restart the backend afterwards:
-
-```bash
-cd backend && docker compose up -d
-```
+BitTorrent **peer** connections are separate: set `MB_TORRENT_SOCKS5=xray:1080` if you also want peers to dial through the proxy. HTTP(S) downloads never depend on xray or on `HTTP_PROXY`/`HTTPS_PROXY`.
 
 Mount your own `config.json` (contains your VLESS credentials); do not bake credentials into the image.
 
@@ -209,17 +210,19 @@ Compose pulls the new image and recreates the container. Your `.env` and host di
 
 ## Configuration
 
-All settings are `MB_`-prefixed environment variables, validated at startup: a bad config fails immediately instead of crashing mid-download. The full list is in [`backend/.env.example`](backend/.env.example); the common ones:
+All settings are `MB_`-prefixed environment variables, validated at startup: a bad config fails immediately instead of crashing mid-download. The login account and download proxy are bootstrap values that can also be edited in System Settings and are then persisted in SQLite. The full list is in [`backend/.env.example`](backend/.env.example); the common ones:
 
 | Variable | Default | Description |
 |---|---|---|
-| `MB_PASSWORD` | none (required) | login password; skippable when `MB_ALLOW_NO_AUTH=true` |
-| `MB_USERNAME` | `admin` | login username |
+| `MB_PASSWORD` | none (required on first start) | bootstrap login password; can be changed in System Settings and is then stored in SQLite |
+| `MB_USERNAME` | `admin` | bootstrap login username |
 | `MB_PORT` | `8090` | web UI / API port |
 | `MB_DOWNLOAD_DIR` | `/downloads` | download root (inside the container) |
 | `MB_DATA_DIR` | `/data` | SQLite database, keys, torrent cache |
 | `MB_CACHE_DIR` | `/cache` | HLS temp segments |
 | `MB_TORRENT_PORT` | `51413` | BT listen port (TCP and UDP) |
+| `MB_PROXY_ENABLED` / `MB_PROXY_URL` | `false` / empty | outbound HTTP(S)/tracker/search proxy; seeds the value managed in System Settings |
+| `MB_TORRENT_SOCKS5` | empty | optional SOCKS5 proxy for BT peer connections (e.g. `xray:1080`); separate from the download proxy |
 | `MB_TRACKERS` | built-in public list | comma-separated; an explicitly empty value disables all trackers |
 | `MB_DHT` / `MB_UPNP` | `true` / `true` | DHT and router auto port-mapping |
 | `MB_DISABLE_IPV6` | `true` | torrent client uses IPv4 only. Most NAS boxes have an IPv6 default route that cannot egress; leaving it on makes DHT fail entirely |
@@ -232,7 +235,8 @@ All settings are `MB_`-prefixed environment variables, validated at startup: a b
 | `MB_READAHEAD` | `8388608` | playback read-ahead bytes |
 | `MB_CACHE_MAX_GB` | `20` | HLS cache cap (GB) |
 | `MB_TRASH_TTL_DAYS` | `7` | recycle-bin retention (1–3650), expired items auto-purged |
-| `MB_UPLOAD_MAX` | `4GiB` | per-file upload cap (`500MiB` and similar are accepted) |
+| `MB_UPLOAD_MAX` | `0` | per-file upload cap; `0` means unlimited (`500MiB` and similar are accepted) |
+| `MB_UPLOAD_RATE` | `0` (unlimited) | HTTP upload throughput per client (`10MiB/s`); `0` means unlimited |
 | `MB_SAMBA_HOST` / `MB_SAMBA_USER` / `MB_SAMBA_PASS` | empty | Samba server and credentials; enables `smb://` links |
 | `MB_SAMBA_SHARES` | empty | comma-separated share names, e.g. `media,backup` |
 | `MB_SECRET` | auto-generated | cookie signing key; written to `MB_DATA_DIR/secret.key` when empty |
@@ -245,10 +249,10 @@ All settings are `MB_`-prefixed environment variables, validated at startup: a b
 
 1. **Add a task**: "New task" on the home page. Paste a `magnet:` link, a `.torrent` direct link, a plain `http(s)` URL, or upload a local `.torrent` file. BT tasks allow per-file selection once metadata arrives.
 2. **Stream it**: press "Play" on a file; the browser picks direct or HLS from the probe result. The player panel shows whether transcoding is active and why.
-3. **Throttle**: per-task up/down limits in the task row; global limits, DHT/UPnP toggles and runtime info under "System".
+3. **Throttle and configure**: per-task up/down limits in the task row; global limits from the limits dialog in the top bar. DHT/UPnP info, the login account/password and the optional download proxy are under **System Settings**.
 4. **Seed**: completed tasks keep seeding by default; set a ratio cap in the task details to stop automatically.
 5. **Manage the library**: folders, move, recycle bin; restore or purge; copy or re-download from history.
-6. **Local playback**: copy `smb://` / `potplayer://` links or download a `.strm`; the player can also hit `/webdav/` with the same credentials.
+6. **Local playback**: on desktop copy `smb://` / `potplayer://` links or download a `.strm`; on a phone the player grid offers MX Player, MX Player Pro and the Android system player. Every player can also hit `/webdav/` with the same credentials.
 7. **Upload**: drag local media onto the server, into an existing or new folder.
 8. **Phone**: open the site, open the menu, and tap "Add to home screen"; it runs as a fullscreen PWA.
 
@@ -271,13 +275,16 @@ All `/api/*` endpoints (except login and health probes) require the login cookie
 | `POST` `DELETE` | `/api/stream/{sid}/ping` `/api/stream/{sid}` | keep-alive / close session |
 | `GET` | `/api/stream/{sid}/{name}` | HLS playlist / segments |
 | `GET` `PUT` | `/api/system/info` `/api/system/limits` | system info / global limits |
+| `GET` `PUT` | `/api/system/settings` | runtime login credentials and download-proxy settings |
 | `GET` | `/api/library` | completed resources |
 | `GET` `DELETE` | `/api/trash` `/api/trash/entry?path=` `/api/trash/{id}` | recycle bin list / delete / purge |
 | `POST` | `/api/trash/{id}/restore` `/api/trash/empty` | restore / empty |
 | `GET` `DELETE` | `/api/history` `/api/history/{id}` | history list / delete / clear |
 | `GET` `POST` | `/api/fs/folders` `/api/fs/mkdir` `/api/fs/move` | folder list / create / move |
 | `GET` | `/api/fs/links` `/api/fs/strm` `/api/samba/shares` `/api/samba/link` | playback links / `.strm` / Samba info |
-| `POST` | `/api/upload` | multipart file upload |
+| `POST` | `/api/upload` | multipart file upload (legacy clients) |
+| `POST` `HEAD` `PATCH` `DELETE` | `/api/upload/session` `/api/upload/session/{id}` | resumable upload session: create / query offset / append chunk / abort |
+| `POST` | `/api/upload/session/{id}/finish` | commit a completed resumable upload |
 | `GET` `PROPFIND` | `/webdav/` | read-only WebDAV (Basic auth) |
 
 `/internal/stream/{id}/{idx}/raw` is loopback-only for local `ffmpeg`/`ffprobe`, token-checked and rejecting non-loopback sources.
@@ -290,7 +297,10 @@ internal/config         env config + validation
 internal/apperr         typed errors → HTTP status mapping
 internal/store          SQLite persistence (modernc.org/sqlite, pure Go, no CGO)
   ├─ tasks              tasks / files / selection state
-  └─ auth               sessions
+  ├─ auth               sessions
+  └─ settings           credentials + proxy values (key/value)
+internal/settings       runtime-editable settings (account, proxy) mirrored to SQLite
+internal/netx           outbound proxy transport (direct / HTTP / SOCKS5) and dialers
 internal/engine         download engine
   ├─ manager            task lifecycle, resume, limits, WebSocket broadcast
   ├─ bt                 BitTorrent (anacrolix/torrent), metadata, file selection
@@ -332,9 +342,9 @@ Smoke coverage: HTTP multi-connection download with byte verification, BT file s
 
 - **Port already in use**: something else owns `8090` or `51413`; change `MB_PORT` (web) or stop the other service.
 - **Downloads stall with 0 peers**: `51413` TCP and UDP are not reachable from outside; follow step 5 and check from a device outside your LAN.
-- **Login fails right after start**: check `MB_USERNAME` / `MB_PASSWORD` in `.env`; the file is read at `up`, so re-run `docker compose up -d` after editing it.
+- **Login fails right after start**: use the `MB_USERNAME` / `MB_PASSWORD` bootstrap values. If you changed them under System Settings, use the new ones; the database value wins over `.env`.
 - **Method B: UI loads but API calls fail**: the frontend cannot reach the backend. Check `MAGNETBOX_API` in the `frontend` service; the address must be reachable from the container, and the compose service name `magnetbox` works.
-- **Foreign downloads fail**: xray is not running. Start it: `cd backend/xray && docker compose up -d`. The backend routes foreign traffic through xray when `MB_TORRENT_SOCKS5` or `HTTP_PROXY` is set.
+- **Foreign downloads fail**: downloads go direct by default. Open **System Settings**, enable the proxy and enter a reachable HTTP/HTTPS/SOCKS5 address (or set `MB_PROXY_ENABLED` / `MB_PROXY_URL`). The bundled `backend/xray/` is an optional way to provide that proxy; it is not required, and `HTTP_PROXY`/`HTTPS_PROXY` are not read for downloads.
 - **HEVC/4K will not play**: the codec or browser cannot direct-play; the app falls back to HLS automatically, or set `MB_ALLOW_TRANSCODE=true` for exotic codecs at the cost of CPU.
 - **First HLS play is slow**: a one-time `ffprobe` probe plus the first segment (about 0.2 to 1 second); later plays are instant.
 

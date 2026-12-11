@@ -5,10 +5,10 @@ import (
 	"time"
 )
 
-// HistoryItem records a completed download (torrent or HTTP).
+// HistoryItem records a completed download (torrent or HTTP) or an upload.
 type HistoryItem struct {
 	ID         int64
-	Kind       string // "torrent" | "http" | "upload"
+	Kind       string // "bt" | "http" | "upload"
 	URI        string // original magnet/HTTP URL, or "" for uploads
 	Name       string // human-readable display name
 	InfoHash   string // torrent info-hash, empty for HTTP/upload
@@ -33,7 +33,7 @@ func scanHistory(r interface {
 	return h, nil
 }
 
-// InsertHistory adds a new download history record.
+// InsertHistory adds a new history record (download or upload).
 // The ID field is ignored; SQLite auto-assigns it.
 func (s *Store) InsertHistory(ctx context.Context, h HistoryItem) (int64, error) {
 	res, err := s.db.ExecContext(ctx,
@@ -47,15 +47,23 @@ func (s *Store) InsertHistory(ctx context.Context, h HistoryItem) (int64, error)
 	return res.LastInsertId()
 }
 
-// ListHistory returns download history ordered newest-first.
+// ListHistory returns history records ordered newest-first.
+// kindFilter: "" = all, "download" = bt+http, "upload" = upload only.
 // limit ≤ 0 means no cap (uses a large sentinel).
-func (s *Store) ListHistory(ctx context.Context, limit int) ([]HistoryItem, error) {
+func (s *Store) ListHistory(ctx context.Context, limit int, kindFilter string) ([]HistoryItem, error) {
 	if limit <= 0 {
 		limit = 10000
 	}
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+historyColumns+
-			` FROM download_history ORDER BY finished_at DESC LIMIT ?`, limit)
+	query := `SELECT ` + historyColumns + ` FROM download_history`
+	args := []any{limit}
+	if kindFilter == "download" {
+		query += ` WHERE kind IN ('bt','http')`
+	} else if kindFilter == "upload" {
+		query += ` WHERE kind = 'upload'`
+	}
+	query += ` ORDER BY finished_at DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

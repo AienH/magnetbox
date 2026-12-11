@@ -3,7 +3,7 @@
 # To build from source instead, change `image:` to `build: .`
 services:
   magnetbox:
-    image: ienah/magnetbox:0.1.24
+    image: ienah/magnetbox:0.1.25
     container_name: magnetbox-backend
     restart: unless-stopped
     environment:
@@ -25,6 +25,8 @@ services:
       MB_SAMBA_SHARES: "${MB_SAMBA_SHARES:-}"
       MB_TORRENT_SOCKS5: "${MB_TORRENT_SOCKS5:-}"
       MB_TORRENT_SOCKS5_ONLY: "${MB_TORRENT_SOCKS5_ONLY:-false}"
+      MB_PROXY_ENABLED: "${MB_PROXY_ENABLED:-false}"
+      MB_PROXY_URL: "${MB_PROXY_URL:-}"
       MB_BT_LOG_LEVEL: "${MB_BT_LOG_LEVEL:-warn}"
       MB_LOG_LEVEL: "${MB_LOG_LEVEL:-info}"
       MB_LOG_FORMAT: "${MB_LOG_FORMAT:-json}"

@@ -19,6 +19,7 @@ import (
 	"magnetbox/internal/config"
 	"magnetbox/internal/engine"
 	"magnetbox/internal/logging"
+	"magnetbox/internal/settings"
 	"magnetbox/internal/store"
 	"magnetbox/internal/stream"
 )
@@ -47,7 +48,7 @@ func run() error {
 		"version", config.Version, "go", goVersion(), "addr", fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
 		"downloadDir", cfg.DownloadDir, "dataDir", cfg.DataDir, "cacheDir", cfg.CacheDir,
 		"logFile", cfg.LogFile,
-		"authEnabled", !cfg.AllowNoAuth, "username", cfg.AuthUsername,
+		"authEnabled", !cfg.AllowNoAuth,
 		"ffmpeg", cfg.FfmpegPath, "torrentPort", cfg.TorrentPort, "dht", cfg.DHT,
 		"downloadLimit", config.FormatRate(cfg.MaxDownloadRate), "uploadLimit", config.FormatRate(cfg.MaxUploadRate))
 
@@ -57,7 +58,15 @@ func run() error {
 	}
 	defer st.Close()
 
-	mg, err := engine.NewManager(cfg, st, log)
+	set, err := settings.Load(context.Background(), st, cfg, log)
+	if err != nil {
+		return fmt.Errorf("loading system settings: %w", err)
+	}
+	username, _ := set.Credentials()
+	log.Info("system settings loaded", "username", username,
+		"proxyEnabled", set.Proxy().Enabled, "proxyURL", settings.RedactProxy(set.Proxy().URL))
+
+	mg, err := engine.NewManager(cfg, st, set, log)
 	if err != nil {
 		return fmt.Errorf("starting engine: %w", err)
 	}
@@ -70,7 +79,7 @@ func run() error {
 	// Propagate the configured raw-serve cap to the streaming package.
 	stream.MaxServeRate = cfg.MaxServeRate
 
-	srv := api.New(cfg, st, mg, sm, log)
+	srv := api.New(cfg, st, mg, sm, set, log)
 	if err := srv.Start(); err != nil {
 		return fmt.Errorf("starting http server: %w", err)
 	}

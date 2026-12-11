@@ -245,9 +245,23 @@ func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
 		s.respondError(w, r, apperr.BadRequest("same_path", "源路径与目标路径相同"))
 		return
 	}
-	if info, err := os.Lstat(dst); err == nil && info.IsDir() && !isInside(dst, src) {
-		s.respondError(w, r, apperr.Conflict("target_exists", "目标文件夹已存在"))
-		return
+	// Refuse to overwrite an existing entry. Before this check os.Rename silently
+	// replaced a same-named file, which could destroy data on a mis-typed rename.
+	if info, err := os.Lstat(dst); err == nil {
+		if info.IsDir() {
+			dst = filepath.Join(dst, filepath.Base(src))
+			if src == dst {
+				s.respondError(w, r, apperr.BadRequest("same_path", "源路径与目标路径相同"))
+				return
+			}
+			if _, err := os.Lstat(dst); err == nil {
+				s.respondError(w, r, apperr.Conflict("target_exists", "目标文件已存在"))
+				return
+			}
+		} else {
+			s.respondError(w, r, apperr.Conflict("target_exists", "目标文件已存在"))
+			return
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		s.respondError(w, r, err)
@@ -303,12 +317,12 @@ func (s *Server) handleFolders(w http.ResponseWriter, r *http.Request) {
 
 // linkResponse bundles every way a player can open one library file.
 type linkResponse struct {
-	Name        string `json:"name"`
-	SMB         string `json:"smb,omitempty"`
-	PotPlayer   string `json:"potplayer"`
-	WebDAV      string `json:"webdav"`
+	Name         string `json:"name"`
+	SMB          string `json:"smb,omitempty"`
+	PotPlayer    string `json:"potplayer"`
+	WebDAV       string `json:"webdav"`
 	WebDAVAuthed string `json:"webdavAuthed,omitempty"` // WebDAV URL with credentials for mobile players
-	Share       string `json:"share,omitempty"`
+	Share        string `json:"share,omitempty"`
 }
 
 // handleLinks builds smb://, potplayer:// and WebDAV URLs for a library entry.
@@ -342,8 +356,11 @@ func (s *Server) handleLinks(w http.ResponseWriter, r *http.Request) {
 	}
 	webdav := scheme + "://" + r.Host + "/webdav/" + escaped
 	webdavAuthed := ""
-	if !s.cfg.AllowNoAuth && s.cfg.AuthUsername != "" {
-		webdavAuthed = scheme + "://" + url.PathEscape(s.cfg.AuthUsername) + ":" + url.PathEscape(s.cfg.AuthPassword) + "@" + r.Host + "/webdav/" + escaped
+	authUser, authPass := s.settings.Credentials()
+	if !s.cfg.AllowNoAuth && authUser != "" {
+		// UserPassword escapes ":" and "@" as well, so passwords such as
+		// "p@ss:word" stay inside the userinfo component for strict URL parsers.
+		webdavAuthed = scheme + "://" + url.UserPassword(authUser, authPass).String() + "@" + r.Host + "/webdav/" + escaped
 	}
 	resp := linkResponse{
 		Name: filepath.Base(abs), WebDAV: webdav, WebDAVAuthed: webdavAuthed, Share: share,
@@ -352,9 +369,10 @@ func (s *Server) handleLinks(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.SambaHost != "" {
 		userinfo := ""
 		if s.cfg.SambaUser != "" {
-			userinfo = url.PathEscape(s.cfg.SambaUser)
 			if s.cfg.SambaPass != "" {
-				userinfo += ":" + url.PathEscape(s.cfg.SambaPass)
+				userinfo = url.UserPassword(s.cfg.SambaUser, s.cfg.SambaPass).String()
+			} else {
+				userinfo = url.User(s.cfg.SambaUser).String()
 			}
 			userinfo += "@"
 		}
@@ -437,16 +455,18 @@ func (s *Server) buildLinksForRel(r *http.Request, rel, abs string) (linkRespons
 	}
 	webdav := scheme + "://" + r.Host + "/webdav/" + escapeRelPath(rel)
 	webdavAuthed := ""
-	if !s.cfg.AllowNoAuth && s.cfg.AuthUsername != "" {
-		webdavAuthed = scheme + "://" + url.PathEscape(s.cfg.AuthUsername) + ":" + url.PathEscape(s.cfg.AuthPassword) + "@" + r.Host + "/webdav/" + escapeRelPath(rel)
+	authUser, authPass := s.settings.Credentials()
+	if !s.cfg.AllowNoAuth && authUser != "" {
+		webdavAuthed = scheme + "://" + url.UserPassword(authUser, authPass).String() + "@" + r.Host + "/webdav/" + escapeRelPath(rel)
 	}
 	out := linkResponse{Name: filepath.Base(abs), WebDAV: webdav, WebDAVAuthed: webdavAuthed, Share: share, PotPlayer: "potplayer://" + webdav}
 	if s.cfg.SambaHost != "" {
 		userinfo := ""
 		if s.cfg.SambaUser != "" {
-			userinfo = url.PathEscape(s.cfg.SambaUser)
 			if s.cfg.SambaPass != "" {
-				userinfo += ":" + url.PathEscape(s.cfg.SambaPass)
+				userinfo = url.UserPassword(s.cfg.SambaUser, s.cfg.SambaPass).String()
+			} else {
+				userinfo = url.User(s.cfg.SambaUser).String()
 			}
 			userinfo += "@"
 		}

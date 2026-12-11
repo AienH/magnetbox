@@ -6,20 +6,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"magnetbox/internal/apperr"
-	"magnetbox/internal/engine"
-	"magnetbox/internal/store"
 )
 
 // handleUpload accepts a multipart file and stores it directly in the library.
-// The body is streamed to a temporary file so a 4 GiB upload never lives in RAM.
+// The body is streamed to a temporary file so even multi-gigabyte uploads never
+// live in RAM. MB_UPLOAD_MAX > 0 adds an optional per-file cap; 0 is unlimited.
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	defer drainAndClose(r)
 	max := s.cfg.UploadMaxBytes
-	// Leave headroom for multipart boundaries and the folder field.
-	r.Body = http.MaxBytesReader(w, r.Body, max+(16<<20))
+	if max > 0 {
+		// Leave headroom for multipart boundaries and the folder field.
+		r.Body = http.MaxBytesReader(w, r.Body, max+(16<<20))
+	}
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
 		s.respondError(w, r, apperr.BadRequest("invalid_multipart", "无法解析上传内容").WithCause(err))
 		return
@@ -60,14 +60,24 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		s.respondError(w, r, err)
 		return
 	}
-	written, copyErr := io.Copy(out, io.LimitReader(part, max+1))
+	var written int64
+	var copyErr error
+	body := io.Reader(part)
+	if s.cfg.UploadThrottle > 0 {
+		body = newThrottledReader(body, s.cfg.UploadThrottle)
+	}
+	if max > 0 {
+		written, copyErr = io.Copy(out, io.LimitReader(body, max+1))
+	} else {
+		written, copyErr = io.Copy(out, body)
+	}
 	closeErr := out.Close()
 	if copyErr != nil || closeErr != nil {
 		_ = os.Remove(tmp)
 		s.respondError(w, r, apperr.Internal("upload_failed", "写入文件失败").WithCause(copyErr))
 		return
 	}
-	if written > max {
+	if max > 0 && written > max {
 		_ = os.Remove(tmp)
 		s.respondError(w, r, apperr.BadRequest("file_too_large", "文件超过上传大小限制"))
 		return
@@ -82,24 +92,10 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		s.respondError(w, r, err)
 		return
 	}
-	rel, err := s.relPath(final)
+	item, err := s.uploadedLibraryItem(r, final, fileName)
 	if err != nil {
 		s.respondError(w, r, err)
 		return
 	}
-	info, err := os.Stat(final)
-	if err != nil {
-		s.respondError(w, r, err)
-		return
-	}
-	if _, err := s.st.InsertHistory(r.Context(), store.HistoryItem{
-		Kind: "upload", URI: "", Name: rel, TotalSize: info.Size(), FinishedAt: time.Now(),
-	}); err != nil {
-		s.log.Warn("recording upload history", "err", err)
-	}
-	taskID, fileIndex, taskName := s.libraryRef(final)
-	writeJSON(w, http.StatusCreated, libraryItem{
-		ID: rel, Name: fileName, Path: rel, Size: info.Size(), ModifiedAt: info.ModTime(),
-		Media: engine.MediaKind(fileName), TaskID: taskID, FileIndex: fileIndex, TaskName: taskName,
-	})
+	writeJSON(w, http.StatusCreated, item)
 }

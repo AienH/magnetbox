@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -15,30 +16,47 @@ import (
 	"magnetbox/internal/apperr"
 	"magnetbox/internal/config"
 	"magnetbox/internal/engine"
+	"magnetbox/internal/netx"
+	"magnetbox/internal/settings"
 	"magnetbox/internal/store"
 	"magnetbox/internal/stream"
+	"magnetbox/internal/translate"
 	"magnetbox/internal/webui"
 )
 
 // Server owns the HTTP router and its collaborators.
 type Server struct {
-	cfg     *config.Config
-	log     *slog.Logger
-	st      *store.Store
-	mg      *engine.Manager
-	sm      *stream.Service
+	cfg      *config.Config
+	log      *slog.Logger
+	st       *store.Store
+	mg       *engine.Manager
+	sm       *stream.Service
+	settings *settings.Service
+	tr       *translate.Service
+	search   *http.Client
 	limiter  *loginLimiter
-	started  time.Time
-	http     *http.Server
-	bgCancel context.CancelFunc
+	// proxyTestSem caps concurrent outbound proxy probes; it also keeps one
+	// authenticated session from tying up the process with slow dials.
+	proxyTestSem chan struct{}
+	started      time.Time
+	http         *http.Server
+	bgCancel     context.CancelFunc
+	// uploadOnce/uploadStore hold in-flight resumable upload sessions.
+	uploadOnce  sync.Once
+	uploadStore *uploadSessionStore
 }
 
 // New wires the HTTP layer.
-func New(cfg *config.Config, st *store.Store, mg *engine.Manager, sm *stream.Service, log *slog.Logger) *Server {
+func New(cfg *config.Config, st *store.Store, mg *engine.Manager, sm *stream.Service, set *settings.Service, log *slog.Logger) *Server {
 	bgCtx, cancel := context.WithCancel(context.Background())
+	tr := translate.New(cfg.YoudaoAppID, cfg.YoudaoKey, 0)
 	s := &Server{
-		cfg: cfg, log: log, st: st, mg: mg, sm: sm,
-		limiter: newLoginLimiter(), started: time.Now(), bgCancel: cancel,
+		cfg: cfg, log: log, st: st, mg: mg, sm: sm, settings: set, tr: tr,
+		search: &http.Client{
+			Transport: netx.NewProxyTransport(set.Proxy),
+			Timeout:   15 * time.Second,
+		},
+		limiter: newLoginLimiter(), proxyTestSem: make(chan struct{}, 2), started: time.Now(), bgCancel: cancel,
 	}
 	s.startMaintenance(bgCtx)
 	return s
@@ -87,7 +105,11 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/api/stream/{sid}/index.m3u8", s.handleStreamFile)
 		r.Get("/api/stream/{sid}/{name}", s.handleStreamFile)
 		r.Get("/api/system/info", s.handleSystemInfo)
+		r.Get("/api/system/settings", s.handleGetSettings)
+		r.Put("/api/system/settings", s.handleUpdateSettings)
 		r.Put("/api/system/limits", s.handleSetLimits)
+		r.Post("/api/system/proxy/test", s.handleProxyTest)
+		r.Get("/api/system/logs", s.handleSystemLogs)
 
 		// Library management: recycle bin, download history, folders and uploads.
 		r.Get("/api/trash", s.handleListTrash)
@@ -109,6 +131,13 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/api/samba/link", s.handleSambaLink)
 		r.Get("/api/webdav/ping", s.handleWebdavPing)
 		r.Post("/api/upload", s.handleUpload)
+		r.Post("/api/upload/session", s.handleUploadCreate)
+		r.Route("/api/upload/session/{id}", func(r chi.Router) {
+			r.Head("/", s.handleUploadHead)
+			r.Patch("/", s.handleUploadPatch)
+			r.Delete("/", s.handleUploadDelete)
+			r.Post("/finish", s.handleUploadFinish)
+		})
 		r.Get("/api/smb/browse", s.handleSmbBrowse)
 		r.Post("/api/smb/import", s.handleSmbImport)
 		r.Get("/api/search", s.handleSearch)

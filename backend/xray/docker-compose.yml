@@ -1,7 +1,16 @@
-# Optional Xray proxy: geo-split outbound (CN direct, foreign via VLESS).
-# CRITICAL when MB_TORRENT_SOCKS5 or HTTP_PROXY is set to xray — downloads
-# will fail without it. Mount your own config.json (contains your VLESS
-# credentials); do not bake credentials into the image.
+# Xray proxy: geo-split outbound (CN direct, foreign via VLESS).
+# Optional: the bundled MagnetBox proxy setting can point at either inbound,
+# but HTTP(S) downloads never require xray. When it is used, point
+# System Settings / MB_PROXY_URL at http://xray:8118 (or socks5://xray:1080).
+#
+# Pull pre-built image (recommended):
+#   change `build: .` to `image: ienah/magnetbox-xray:2`
+#
+# Build from source:
+#   keep `build: .` as is
+#
+# Mount your own config.json (contains VLESS credentials);
+# do not bake credentials into the image.
 services:
   xray:
     build: .

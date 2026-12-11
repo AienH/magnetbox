@@ -31,14 +31,9 @@ func TestParseRate(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsMissingPasswordWithoutOptIn(t *testing.T) {
-	t.Setenv("MB_PASSWORD", "")
-	t.Setenv("MB_ALLOW_NO_AUTH", "false")
-	if _, err := Load(); err == nil {
-		t.Fatal("expected error when no password and auth not disabled")
-	}
-}
-
+// MB_PASSWORD is now only a bootstrap value; the effective credential check
+// lives in internal/settings so a password changed from the UI survives restarts
+// even when the environment no longer provides one.
 func TestLoadRejectsWildcardCors(t *testing.T) {
 	t.Setenv("MB_PASSWORD", "x")
 	t.Setenv("MB_CORS_ORIGINS", "*")

@@ -28,10 +28,12 @@ func toHistoryJSON(h store.HistoryItem) historyJSON {
 	}
 }
 
-// handleListHistory returns previously downloaded links, newest first.
+// handleListHistory returns download and upload history, newest first.
+// Optional ?kind=download|upload filters by record type.
 func (s *Server) handleListHistory(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	items, err := s.st.ListHistory(r.Context(), limit)
+	kindFilter := r.URL.Query().Get("kind")
+	items, err := s.st.ListHistory(r.Context(), limit, kindFilter)
 	if err != nil {
 		s.respondError(w, r, err)
 		return
